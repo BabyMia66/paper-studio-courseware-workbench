@@ -1,0 +1,27 @@
+# Local credentials and per-machine configuration
+.env
+.env.*
+!.env.example
+*.local
+.credentials/
+*.pem
+*.key
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Python runtime files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Dependencies, build output, and logs
+node_modules/
+dist/
+build/
+*.log

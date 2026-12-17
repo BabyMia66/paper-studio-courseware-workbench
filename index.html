@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f7f5" />
+    <title>纸间 · 课件素材工作台</title>
+    <link rel="stylesheet" href="./styles.css?v=20261217-8" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="sidebar-brand-row">
+          <a class="brand" href="#canvas" aria-label="纸间首页">
+            <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="brand-name">纸间<span>STUDIO</span></span>
+          </a>
+          <button class="sidebar-collapse-button" type="button" id="sidebarCollapseButton" aria-label="收起侧栏" aria-expanded="true" aria-controls="primaryNav projectList" title="收起侧栏"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m12 4-6 6 6 6"/></svg></button>
+        </div>
+
+        <div class="sidebar-label">工作台</div>
+        <nav class="primary-nav" id="primaryNav" aria-label="主导航">
+          <button class="nav-item is-active" type="button" data-view="canvas">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="12" y="3" width="5" height="5" rx="1"/><rect x="3" y="12" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/></svg>
+            <span>节点画布</span>
+          </button>
+          <button class="nav-item" type="button" data-view="library">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7.5" cy="8" r="1.2"/><path d="m5 14 3.3-3 2.4 2 2.1-2 2.2 3"/></svg>
+            <span>素材库</span><span class="nav-count" id="assetCount">0</span>
+          </button>
+          <button class="nav-item" type="button" data-view="templates">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h7l3 3V16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M12 3.5V7h3M7 10h6M7 13h6"/></svg>
+            <span>描述模板</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-section-heading project-section-heading"><span>项目</span><button class="project-create-button" type="button" id="createProjectButton" aria-label="新建项目" title="新建项目">＋</button></div>
+        <div class="project-list" id="projectList" aria-label="项目列表"></div>
+
+        <div class="sidebar-bottom">
+          <label class="canvas-color-row" for="canvasColorInput" title="调整所有项目共用的画布颜色">
+            <span class="canvas-color-copy"><strong>画布颜色</strong><small>工作区显示设置</small></span>
+            <input id="canvasColorInput" type="color" value="#f0f0ed" aria-label="选择画布颜色" />
+          </label>
+          <div class="model-status-row language-model-status-row">
+            <span class="status-indicator" id="agentModelStatusIndicator"></span>
+            <span><strong id="agentModelStatusLabel">未配置大语言模型</strong><small>大语言模型 · 提示词 Agent</small></span>
+            <button type="button" class="icon-button tiny" id="openPromptAgentModelSettings" aria-label="大语言模型接口设置" title="大语言模型接口设置">
+              <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v2M10 15.5v2M17.5 10h-2M4.5 10h-2M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4M15.3 15.3l-1.4-1.4M6.1 6.1 4.7 4.7"/><circle cx="10" cy="10" r="4.2"/></svg>
+            </button>
+          </div>
+          <div class="model-status-row">
+            <span class="status-indicator" id="imageModelStatusIndicator"></span>
+            <span><strong id="modelStatusLabel">未配置模型</strong><small>图像模型</small></span>
+            <button type="button" class="icon-button tiny" id="openModelSettings" aria-label="模型设置" title="模型设置">
+              <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3"/><path d="M16.2 11.7a6.5 6.5 0 0 0 0-3.4l1.2-1-1.5-2.6-1.5.5a6.7 6.7 0 0 0-2.9-1.7L11.2 2H8.3L8 3.5a6.7 6.7 0 0 0-2.9 1.7l-1.5-.5-1.5 2.6 1.2 1a6.5 6.5 0 0 0 0 3.4l-1.2 1 1.5 2.6 1.5-.5A6.7 6.7 0 0 0 8 16.5l.3 1.5h2.9l.3-1.5a6.7 6.7 0 0 0 2.9-1.7l1.5.5 1.5-2.6-1.2-1Z"/></svg>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-shell">
+        <header class="topbar">
+          <div class="topbar-main-row">
+            <div class="breadcrumbs"><span>工作台</span><svg class="icon crumb-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg><strong id="projectTitle">西部世界课件</strong><button class="quiet-button project-style-inline" type="button" id="projectStyleButton" title="编辑当前项目全局风格"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12"/><circle cx="7" cy="5" r="1.5"/><circle cx="12" cy="10" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg><span>项目风格</span></button><span class="saved-pill"><i></i> 已保存</span></div>
+            <div class="topbar-actions">
+              <button class="canvas-tool" type="button" data-add="reference"><span class="tool-plus">＋</span><span>参考图</span></button>
+              <button class="canvas-tool" type="button" data-add="prompt"><span class="tool-plus">＋</span><span>描述</span></button>
+              <span class="tools-divider"></span>
+              <button class="icon-button canvas-more" type="button" id="fitCanvasButton" aria-label="适配所有节点" title="将所有节点缩放并居中"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 6V2.5H6M14 2.5h3.5V6M17.5 14v3.5H14M6 17.5H2.5V14"/><rect x="6.8" y="6.2" width="3" height="3" rx=".6"/><rect x="11.4" y="6.2" width="3" height="3" rx=".6"/><rect x="6.8" y="10.8" width="3" height="3" rx=".6"/><path d="M9.8 7.7h1.6M8.3 9.2v1.6"/></svg></button>
+            </div>
+          </div>
+        </header>
+
+        <div class="workspace">
+          <section class="canvas-shell" id="canvasView" aria-label="节点画布">
+            <div class="canvas-viewport" id="canvasViewport">
+              <div class="canvas-stage" id="canvasStage">
+                <svg class="edge-layer" id="edgeLayer" role="group" aria-label="画布连接线"><defs><marker id="arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#b9b9b4"/></marker></defs></svg>
+                <div id="nodeLayer"></div>
+                <div class="canvas-zoom-floating" aria-label="画布缩放倍率">
+                  <button type="button" id="zoomOutButton" aria-label="缩小" title="缩小">−</button>
+                  <input id="canvasZoomSlider" type="range" min="10" max="250" step="1" value="100" aria-label="画布缩放倍率" aria-valuemin="10" aria-valuemax="250" />
+                  <span id="zoomLabel">100%</span>
+                  <button type="button" id="zoomInButton" aria-label="放大" title="放大">＋</button>
+                </div>
+              </div>
+              <div class="selection-marquee" id="selectionMarquee" hidden aria-hidden="true"></div>
+            </div>
+            <div class="canvas-footer"><span>空白处拖拽框选 · 中键拖动平移 · 滚轮平移 · ⌘/Ctrl+滚轮缩放 · Shift 加选 · ⌘G 分组 / ⌘⇧G 解组 · Alt 拖动复制</span><span class="canvas-zoom"><button type="button" id="centerCanvasButton" aria-label="居中选中节点" title="居中选中节点"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 7h6v6H7z"/></svg></button></span></div>
+            <div class="prompt-agent-widget" id="promptAgentWidget">
+              <section class="prompt-agent-panel" id="promptAgentPanel" hidden aria-label="提示词 Agent 对话">
+                <form id="promptAgentForm">
+                  <div class="agent-panel-header">
+                    <div class="agent-panel-identity"><span class="agent-avatar"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 1.5 5.5L17 9l-5.5 1.5L10 16l-1.5-5.5L3 9l5.5-1.5L10 2Z"/><path d="m16 13 .7 2.3L19 16l-2.3.7L16 19l-.7-2.3L13 16l2.3-.7L16 13Z"/></svg></span><span><strong>提示词 Agent</strong><small id="promptAgentPanelContext">根据当前项目整理素材工作流</small></span></div>
+                    <div class="agent-panel-tools"><button class="icon-button tiny" type="button" data-open-prompt-agent-model aria-label="大语言模型设置" title="大语言模型设置"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3"/><path d="M16.2 11.7a6.5 6.5 0 0 0 0-3.4l1.2-1-1.5-2.6-1.5.5a6.7 6.7 0 0 0-2.9-1.7L11.2 2H8.3L8 3.5a6.7 6.7 0 0 0-2.9 1.7l-1.5-.5-1.5 2.6 1.2 1a6.5 6.5 0 0 0 0 3.4l-1.2 1 1.5 2.6 1.5-.5A6.7 6.7 0 0 0 8 16.5l.3 1.5h2.9l.3-1.5a6.7 6.7 0 0 0 2.9-1.7l1.5.5 1.5-2.6-1.2-1Z"/></svg></button><button class="icon-button tiny agent-collapse-button" type="button" data-close-prompt-agent aria-label="收起提示词 Agent" title="收起"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button></div>
+                  </div>
+                  <div class="agent-chat-log" id="promptAgentChat" aria-live="polite"></div>
+                  <section class="agent-proposal-section" id="promptAgentProposalSection" hidden><div class="agent-drafts-heading"><strong>待确认方案</strong><span id="promptAgentDraftCount"></span></div><div class="agent-proposal-list" id="promptAgentDraftList"></div><p class="agent-context-note">确认后只在画布创建描述节点，不自动连接素材或开始生图。</p></section>
+                  <div class="agent-chat-composer"><div class="agent-chat-input-row"><textarea class="text-area" id="promptAgentInput" rows="2" placeholder="说说你要制作的课件场景或素材…" aria-label="输入素材需求"></textarea><button class="primary-button" type="submit" id="sendPromptAgentMessage" aria-label="发送消息"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m0 0L5 9m5-5 5 5"/></svg></button></div><p class="agent-context-note">Enter 发送 · Shift+Enter 换行</p></div>
+                  <div class="dialog-actions agent-chat-actions"><span id="promptAgentResultStatus" aria-live="polite"></span><button class="primary-button" type="button" id="addPromptDraftsButton" disabled hidden>确认并创建节点</button></div>
+                </form>
+              </section>
+              <button class="prompt-agent-toggle" type="button" id="promptAgentToggleButton" aria-label="提示词 Agent，需要配置大语言模型" title="需要配置大语言模型" aria-expanded="false" aria-controls="promptAgentPanel" disabled>
+                <span class="agent-toggle-icon"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 1.5 5.5L17 9l-5.5 1.5L10 16l-1.5-5.5L3 9l5.5-1.5L10 2Z"/><path d="m16 13 .7 2.3L19 16l-2.3.7L16 19l-.7-2.3L13 16l2.3-.7L16 13Z"/></svg></span>
+                <span class="agent-toggle-status" aria-hidden="true"><span class="agent-status-chip is-working" id="promptAgentWorkingBadge" hidden><i></i></span><span class="agent-status-chip is-pending" id="promptAgentPendingBadge" hidden></span></span>
+              </button>
+            </div>
+          </section>
+
+          <section class="secondary-view library-view" id="libraryView" hidden>
+            <div class="secondary-header"><div><span class="eyebrow">PROJECT LIBRARY</span><h1>素材库</h1><p>收好已确认的场景、主体和风格参考，随时拖回画布复用。</p></div><button class="secondary-action" type="button" data-add="reference">＋ 上传素材</button></div>
+            <div class="library-filters"><button class="filter-chip is-active" type="button">全部素材 <span id="libraryTotal">0</span></button><button class="filter-chip" type="button">参考图</button><button class="filter-chip" type="button">生成结果</button><label class="library-project-filter-label" for="libraryProjectFilter">项目</label><select class="select-input library-project-filter" id="libraryProjectFilter" aria-label="按项目筛选素材"><option value="all">全部项目</option></select><div class="library-search"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input type="search" placeholder="搜索素材" aria-label="搜索素材" /></div></div>
+            <div class="asset-grid" id="assetGrid"></div>
+          </section>
+
+          <section class="secondary-view templates-library-view" id="templatesPage" hidden>
+            <div class="secondary-header"><div><span class="eyebrow">PROMPT COMPONENTS</span><h1>描述模板</h1><p>整理当前项目的可复用提示词组件，在画布描述节点里随时套用。</p></div><button class="secondary-action" type="button" data-create-template>＋ 新建模板</button></div>
+            <div class="library-filters template-library-filters">
+              <label class="library-project-filter-label" for="templateCategoryFilter">分类</label>
+              <select class="select-input library-project-filter" id="templateCategoryFilter" aria-label="按模板分类筛选"><option value="all">全部分类</option></select>
+              <span class="template-total" id="templateTotal">0 个模板</span>
+              <div class="library-search"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="templateSearchInput" type="search" placeholder="搜索模板、提示词" aria-label="搜索描述模板" /></div>
+            </div>
+            <div class="template-grid template-library-grid" id="templatePageGrid"></div>
+          </section>
+
+          <aside class="templates-view" id="templatesView" hidden aria-label="提示词模板">
+            <div class="template-drawer-header"><div><span class="eyebrow">PROMPT LIBRARY</span><h2>选择提示词模板</h2><p>点选即可套用，之后在描述框里改关键词。</p></div><button class="icon-button tiny" type="button" data-close-templates aria-label="关闭模板面板" title="关闭"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+            <div class="template-grid" id="templateGrid"></div>
+          </aside>
+
+          <aside class="inspector" id="inspector" aria-label="属性面板">
+            <div class="inspector-top"><div class="inspector-tabs"><button class="inspector-tab is-active" type="button" data-inspector-tab="properties">属性</button><button class="inspector-tab" type="button" data-inspector-tab="history">生成记录 <span class="history-count">0</span></button></div></div>
+            <div class="inspector-content" id="inspectorContent"></div>
+          </aside>
+        </div>
+      </main>
+    </div>
+
+    <input id="fileInput" type="file" accept="image/*" hidden />
+    <dialog class="settings-dialog template-editor-dialog" id="templateEditorDialog" aria-labelledby="templateEditorTitle">
+      <form id="templateEditorForm">
+        <div class="dialog-header"><div><span class="eyebrow">PROMPT COMPONENT</span><h2 id="templateEditorTitle">新建提示词模板</h2><p>用【关键词】标记需要按具体画面替换的内容。</p></div><button class="icon-button" type="button" data-close-template-editor aria-label="关闭"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+        <input id="templateIdInput" type="hidden" />
+        <div class="field-stack">
+          <div class="template-editor-top-fields">
+            <div><label class="field-label" for="templateNameInput">模板名称</label><input class="text-input" id="templateNameInput" type="text" maxlength="60" placeholder="例如：主体留白场景" required /></div>
+            <div><label class="field-label" for="templateCategoryInput">分类</label><input class="text-input" id="templateCategoryInput" type="text" list="templateCategorySuggestions" maxlength="30" placeholder="例如：场景构图" required /><datalist id="templateCategorySuggestions"><option value="场景构图"></option><option value="单体素材"></option><option value="参考图合成"></option><option value="系列场景"></option><option value="风格与质感"></option><option value="通用"></option></datalist></div>
+          </div>
+          <div><label class="field-label" for="templateDetailInput">用途说明（可选）</label><input class="text-input" id="templateDetailInput" type="text" maxlength="120" placeholder="简短说明这个模板适合什么情况" /></div>
+          <div><label class="field-label" for="templateTextInput">提示词内容</label><textarea class="text-area template-prompt-editor" id="templateTextInput" placeholder="输入可复用的提示词，用【主体】、【场景】等标记可替换内容。" required></textarea><p class="helper-copy">保存后会出现在当前项目的模板库和画布“选择模板”列表中。</p></div>
+        </div>
+        <div class="dialog-actions"><span></span><button class="secondary-action" type="button" data-close-template-editor>取消</button><button class="primary-button" type="submit">保存模板</button></div>
+      </form>
+    </dialog>
+    <dialog class="settings-dialog" id="projectSettingsDialog" aria-labelledby="projectSettingsTitle">
+      <form id="projectSettingsForm">
+        <div class="dialog-header"><div><span class="eyebrow">PROJECT SETTINGS</span><h2 id="projectSettingsTitle">项目全局设定</h2><p>统一管理课件主题、视觉风格和素材规范；生成时会自动应用。</p></div><button class="icon-button" type="button" data-close-project-settings aria-label="关闭"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+        <div class="field-stack">
+          <div><label class="field-label" for="projectNameInput">项目名称</label><input class="text-input" id="projectNameInput" type="text" maxlength="60" required /></div>
+          <div><label class="field-label" for="projectBriefInput">项目简介</label><textarea class="text-area project-setting-textarea" id="projectBriefInput" placeholder="这套课件的主题、受众和内容方向"></textarea></div>
+          <div><label class="field-label" for="projectStyleInput">统一风格提示词</label><textarea class="text-area project-setting-textarea is-large" id="projectStyleInput" placeholder="描述整套素材共同采用的画风、色彩、光照和质感"></textarea><p class="helper-copy">每次生图都会自动附加；留空时使用工作台默认风格提示词。</p></div>
+          <div class="style-reference-setting"><span class="field-label">生图风格参考图（可选）</span><div class="style-reference-dropzone" data-style-reference-zone="edit" tabindex="0" aria-label="可选项目生图风格参考图；可拖入图片或聚焦后粘贴"><input class="style-reference-file" data-style-reference-input="edit" type="file" accept="image/*" hidden /><div class="style-reference-empty" data-style-reference-empty>可留空；需要时拖入图片，或聚焦后粘贴到这里</div><div class="style-reference-preview" data-style-reference-preview hidden><img data-style-reference-image alt="项目生图风格参考图" /><span data-style-reference-title></span></div><div class="style-reference-actions"><button class="secondary-action" type="button" data-style-reference-choose="edit">选择图片</button><button class="secondary-action" type="button" data-style-reference-remove="edit" hidden>移除</button></div></div><p class="helper-copy">添加后会在每次生图时附带，并要求模型参考其画风、配色、质感和光照；不添加也可以正常生图。</p></div>
+          <div><label class="field-label" for="projectConsistencyInput">角色与素材一致性规则</label><textarea class="text-area project-setting-textarea" id="projectConsistencyInput" placeholder="说明需要跨页面保持一致的角色、配色、材质和构图原则"></textarea></div>
+          <div class="settings-grid">
+            <div><label class="field-label" for="projectAspectRatioInput">默认画幅</label><select class="select-input" id="projectAspectRatioInput"><option>4:3</option><option>16:9</option><option>1:1</option><option>3:4</option></select></div>
+            <div><label class="field-label" for="projectOutputModeInput">默认输出类型</label><select class="select-input" id="projectOutputModeInput"><option>场景插画</option><option>单体素材</option><option>透明背景 PNG</option><option>分解素材组</option></select></div>
+          </div>
+        </div>
+        <div class="dialog-actions"><span></span><button class="secondary-action" type="button" data-close-project-settings>取消</button><button class="primary-button" type="submit">保存设定</button></div>
+      </form>
+    </dialog>
+    <dialog class="settings-dialog new-project-dialog" id="newProjectDialog" aria-labelledby="newProjectTitle">
+      <form id="newProjectForm">
+        <div class="dialog-header"><div><span class="eyebrow">NEW PROJECT</span><h2 id="newProjectTitle">新建课件项目</h2><p>每个项目有独立画布、素材和视觉设定。</p></div><button class="icon-button" type="button" data-close-new-project aria-label="关闭"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+        <div class="field-stack">
+          <div><label class="field-label" for="newProjectName">项目名称</label><input class="text-input" id="newProjectName" type="text" maxlength="60" placeholder="例如：春季科学课件" required /></div>
+          <div><label class="field-label" for="newProjectBrief">项目简介</label><textarea class="text-area project-setting-textarea" id="newProjectBrief" placeholder="这套课件的主题、受众和内容方向"></textarea></div>
+          <div><label class="field-label" for="newProjectStyle">统一风格提示词</label><textarea class="text-area project-setting-textarea is-large" id="newProjectStyle" placeholder="描述整套素材共同采用的画风、色彩、光照和质感"></textarea><p class="helper-copy">每次生图都会自动附加；留空时使用工作台默认风格提示词。</p></div>
+          <div class="style-reference-setting"><span class="field-label">生图风格参考图（可选）</span><div class="style-reference-dropzone" data-style-reference-zone="new" tabindex="0" aria-label="可选新项目生图风格参考图；可拖入图片或聚焦后粘贴"><input class="style-reference-file" data-style-reference-input="new" type="file" accept="image/*" hidden /><div class="style-reference-empty" data-style-reference-empty>可留空；需要时拖入图片，或聚焦后粘贴到这里</div><div class="style-reference-preview" data-style-reference-preview hidden><img data-style-reference-image alt="项目生图风格参考图" /><span data-style-reference-title></span></div><div class="style-reference-actions"><button class="secondary-action" type="button" data-style-reference-choose="new">选择图片</button><button class="secondary-action" type="button" data-style-reference-remove="new" hidden>移除</button></div></div><p class="helper-copy">添加后会在每次生图时附带，并要求模型参考其画风、配色、质感和光照；不添加也可以正常生图。</p></div>
+          <div><label class="field-label" for="newProjectConsistency">角色与素材一致性规则</label><textarea class="text-area project-setting-textarea" id="newProjectConsistency" placeholder="说明需要跨页面保持一致的角色、配色、材质和构图原则"></textarea></div>
+          <div class="settings-grid">
+            <div><label class="field-label" for="newProjectAspectRatio">默认画幅</label><select class="select-input" id="newProjectAspectRatio"><option>4:3</option><option>16:9</option><option>1:1</option><option>3:4</option></select></div>
+            <div><label class="field-label" for="newProjectOutputMode">默认输出类型</label><select class="select-input" id="newProjectOutputMode"><option>场景插画</option><option>单体素材</option><option>透明背景 PNG</option><option>分解素材组</option></select></div>
+          </div>
+        </div>
+        <div class="dialog-actions"><span></span><button class="secondary-action" type="button" data-close-new-project>取消</button><button class="primary-button" type="submit">创建项目</button></div>
+      </form>
+    </dialog>
+    <dialog class="model-dialog" id="modelDialog">
+      <form method="dialog" id="modelConfigForm">
+        <div class="dialog-header"><div><span class="eyebrow">MODEL CONNECTION</span><h2>图像模型接口</h2><p>支持 images/generations 与 chat/completions；请求字段和响应图片解析可在 <code>model-adapter.js</code> 编辑。</p></div><button class="icon-button" value="cancel" aria-label="关闭"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+        <label class="field-label" for="endpointInput">接口地址</label><input class="text-input" id="endpointInput" type="url" placeholder="https://your-model.example/v1/images/generations" />
+        <label class="field-label" for="modelInput">模型名称（请求中的 model）</label><input class="text-input" id="modelInput" type="text" list="availableModelNames" placeholder="按接口调用示例填写 model 值" /><datalist id="availableModelNames"></datalist>
+        <div class="form-grid"><div><label class="field-label" for="appIdInput">TAL MLOps App ID</label><input class="text-input" id="appIdInput" type="text" placeholder="单独填写 App ID" autocomplete="username" /></div><div><label class="field-label" for="appKeyInput">TAL MLOps App Key</label><input class="text-input" id="appKeyInput" type="password" placeholder="单独填写 App Key" autocomplete="new-password" /></div></div>
+        <p class="dialog-note"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>App ID 和 App Key 分开填写；发送时会按 Authorization: Bearer APP_ID:APP_KEY 组合。连接到描述节点的图片会一并发送；chat/completions 使用多模态 image_url，images/generations 使用 image_urls（本地图片以 data URL 发送，部分模型可能要求公网图片链接）。「测试生图」会实际调用模型服务。</p>
+        <p class="model-test-result" id="modelTestResult" aria-live="polite" hidden></p>
+        <div class="dialog-actions"><button class="quiet-button" type="button" id="clearModelConfig">清除配置</button><span></span><button class="quiet-button" type="button" id="loadModelCatalog" title="只读取接口提供的模型列表，不会生成图片">读取模型列表</button><button class="quiet-button" type="button" id="testModelConfig">测试生图</button><button class="secondary-action" value="cancel">取消</button><button class="primary-button" id="saveModelConfig" value="default">保存接口</button></div>
+      </form>
+    </dialog>
+    <dialog class="model-dialog" id="promptAgentModelDialog">
+      <form method="dialog" id="promptAgentModelConfigForm">
+        <div class="dialog-header"><div><span class="eyebrow">LANGUAGE MODEL</span><h2>大语言模型接口</h2><p>用于提示词 Agent 对话；与图像模型配置分开保存。</p></div><button class="icon-button" value="cancel" aria-label="关闭"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+        <label class="field-label" for="promptAgentEndpoint">接口地址</label><input class="text-input" id="promptAgentEndpoint" type="url" placeholder="https://your-service/v1/chat/completions" />
+        <label class="field-label" for="promptAgentModel">模型名称</label><input class="text-input" id="promptAgentModel" type="text" placeholder="支持文本对话的模型 ID" />
+        <label class="field-label" for="promptAgentApiKey">API Key（可选）</label><input class="text-input" id="promptAgentApiKey" type="password" autocomplete="new-password" placeholder="与图像模型配置独立" />
+        <div class="form-grid"><div><label class="field-label" for="promptAgentAppId">TAL MLOps App ID（可选）</label><input class="text-input" id="promptAgentAppId" type="text" autocomplete="username" placeholder="单独填写 App ID" /></div><div><label class="field-label" for="promptAgentAppKey">TAL MLOps App Key（可选）</label><input class="text-input" id="promptAgentAppKey" type="password" autocomplete="new-password" placeholder="单独填写 App Key" /></div></div>
+        <p class="dialog-note"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>填写 API Key，或同时填写 TAL App ID 和 App Key。接口地址使用 OpenAI 兼容的 <code>/chat/completions</code>。</p>
+        <div class="dialog-actions"><button class="quiet-button" type="button" id="clearPromptAgentConfig">清除配置</button><span></span><button class="secondary-action" value="cancel">取消</button><button class="primary-button" id="savePromptAgentConfig" value="default">保存接口</button></div>
+      </form>
+    </dialog>
+    <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+    <script defer src="./model-adapter.js?v=20261216-1"></script>
+    <script defer src="./prompt-agent-adapter.js?v=20261217-1"></script>
+    <script defer src="./app.js?v=20261217-9"></script>
+  </body>
+</html>
