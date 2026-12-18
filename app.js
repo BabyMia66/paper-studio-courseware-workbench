@@ -52,11 +52,33 @@ function loadPromptAgentStore() {
           goal: String(item.goal || ''),
           count: [2, 3, 4, 5, 6, 8].includes(Number(item.count)) ? Number(item.count) : 4,
           variation: String(item.variation || ''),
+          composerText: String(item.composerText || ''),
+          composerAttachments: Array.isArray(item.composerAttachments) ? item.composerAttachments.filter((attachment) => attachment && ['image', 'document'].includes(attachment.kind)).map((attachment) => ({
+            kind: attachment.kind,
+            name: String(attachment.name || '附件'),
+            mimeType: String(attachment.mimeType || ''),
+            assetKey: attachment.kind === 'image' ? String(attachment.assetKey || '') : '',
+            text: attachment.kind === 'document' ? String(attachment.text || '').slice(0, 60000) : '',
+            size: Number(attachment.size) || 0,
+            truncated: Boolean(attachment.truncated),
+          })) : [],
           messages: Array.isArray(item.messages) ? item.messages.filter((message) => message && ['user', 'assistant'].includes(message.role) && typeof message.content === 'string').map((message) => ({
+            id: String(message.id || makeId('agent-message')),
             role: message.role,
             content: message.content,
             isError: Boolean(message.isError),
+            attachments: Array.isArray(message.attachments) ? message.attachments.filter((attachment) => attachment && ['image', 'document'].includes(attachment.kind)).map((attachment) => ({
+              kind: attachment.kind,
+              name: String(attachment.name || '附件'),
+              mimeType: String(attachment.mimeType || ''),
+              assetKey: attachment.kind === 'image' ? String(attachment.assetKey || '') : '',
+              text: attachment.kind === 'document' ? String(attachment.text || '').slice(0, 60000) : '',
+              size: Number(attachment.size) || 0,
+              truncated: Boolean(attachment.truncated),
+            })) : [],
           })) : [],
+          proposalRead: Boolean(item.proposalRead),
+          readErrorMessageId: String(item.readErrorMessageId || ''),
           proposal: Array.isArray(item.proposal) ? item.proposal.filter((entry) => entry && typeof (entry.prompt || entry.contentPrompt) === 'string').map((entry, index) => ({
             id: String(entry.id || `proposal-${index + 1}`),
             title: String(entry.title || entry.name || `内容 ${index + 1}`),
@@ -83,9 +105,15 @@ function loadPromptAgentStore() {
         }
       });
     }
-    return { config: normalizePromptAgentConfig(saved?.config), projects };
+    return {
+      config: normalizePromptAgentConfig(saved?.config),
+      systemPrompt: typeof saved?.systemPrompt === 'string'
+        ? saved.systemPrompt
+        : '',
+      projects,
+    };
   } catch {
-    return { config: normalizePromptAgentConfig(), projects: {} };
+    return { config: normalizePromptAgentConfig(), systemPrompt: '', projects: {} };
   }
 }
 
@@ -113,6 +141,7 @@ const defaults = {
   projectBrief: '围绕西部自然地貌、牧场生活与户外探索制作轻松易懂的课堂插画素材，适合放入课件讲解。',
   style: DEFAULT_STYLE,
   styleReference: null,
+  styleReferences: [],
   consistencyRules: '同一角色在不同画面中保持脸型、服装、帽子、配色和体型一致；重复出现的风筝、马匹、植物与道具保持造型和材质一致。延续暖橙砂岩、蓝灰天空与柔和日光；主体清楚完整，构图简洁，并为课件标题或讲解文字留出干净空间。除非描述明确要求，图片中不生成文字、标识或水印。',
   aspectRatio: '4:3',
   outputMode: '场景插画',
@@ -145,10 +174,43 @@ function normalizeStyleReference(reference) {
   if (!src && !assetKey) return null;
   return {
     ...reference,
+    id: String(reference.id || makeId('style-reference')),
     title: String(reference.title || '生图风格参考图'),
     src,
     assetKey,
   };
+}
+
+function normalizeStyleReferences(references, legacyReference = null) {
+  const source = Array.isArray(references) ? references : (legacyReference ? [legacyReference] : []);
+  return source.map(normalizeStyleReference).filter(Boolean).slice(0, 9);
+}
+
+function normalizeTemplates(templates) {
+  return (Array.isArray(templates) ? templates : [])
+    .filter((template) => template && typeof template.id === 'string' && typeof template.name === 'string' && typeof template.text === 'string')
+    .map((template) => ({
+      ...template,
+      name: String(template.name),
+      category: String(template.category || getDefaultTemplateCategory(template)),
+      detail: String(template.detail || ''),
+      text: String(template.text),
+    }));
+}
+
+function mergeTemplateCollections(collections) {
+  const merged = new Map();
+  collections.flatMap((items) => normalizeTemplates(items)).forEach((template) => {
+    const existing = merged.get(template.id);
+    if (!existing) {
+      merged.set(template.id, template);
+      return;
+    }
+    if (existing.name !== template.name || existing.category !== template.category || existing.detail !== template.detail || existing.text !== template.text) {
+      merged.set(makeId('template'), { ...template });
+    }
+  });
+  return [...merged.values()];
 }
 
 function normalizeProjectState(saved) {
@@ -176,6 +238,7 @@ function normalizeProjectState(saved) {
       ? saved.selectedIds.filter((id) => nodeIds.has(id))
       : [saved.selectedId].filter((id) => nodeIds.has(id));
     const { modelConfig: legacyModelConfig, ...projectData } = saved;
+    const styleReferences = normalizeStyleReferences(saved.styleReferences, saved.styleReference);
     return {
       ...structuredClone(defaults),
       ...projectData,
@@ -183,21 +246,14 @@ function normalizeProjectState(saved) {
       edges: (Array.isArray(saved.edges) ? saved.edges : []).filter(([from, to]) => nodeIds.has(from) && nodeIds.has(to)),
       generations: (Array.isArray(saved.generations) ? saved.generations : []).filter((item) => !['history-1', 'history-2'].includes(item.id) && !String(item.src || '').startsWith('data:image/svg+xml')),
       style: saved.style === LEGACY_DEFAULT_STYLE ? DEFAULT_STYLE : (saved.style ?? defaults.style),
-      styleReference: normalizeStyleReference(saved.styleReference),
+      styleReferences,
+      styleReference: styleReferences[0] || null,
       projectBrief: saved.projectBrief ?? defaults.projectBrief,
       consistencyRules: saved.consistencyRules ?? defaults.consistencyRules,
       selectedIds,
       groups: Array.isArray(saved.groups) ? saved.groups.filter((group) => group && Array.isArray(group.nodeIds)).map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => nodeIds.has(id)) })).filter((group) => group.nodeIds.length > 1) : [],
       canvasCamera: demoIds.size ? null : saved.canvasCamera && Number.isFinite(saved.canvasCamera.x) && Number.isFinite(saved.canvasCamera.y) && Number.isFinite(saved.canvasCamera.zoom) ? saved.canvasCamera : null,
-      templates: (Array.isArray(saved.templates) ? saved.templates : structuredClone(defaults.templates))
-        .filter((template) => template && typeof template.id === 'string' && typeof template.name === 'string' && typeof template.text === 'string')
-        .map((template) => ({
-          ...template,
-          name: String(template.name),
-          category: String(template.category || getDefaultTemplateCategory(template)),
-          detail: String(template.detail || ''),
-          text: String(template.text),
-        })),
+      templates: normalizeTemplates(Array.isArray(saved.templates) ? saved.templates : structuredClone(defaults.templates)),
     };
   } catch {
     return structuredClone(defaults);
@@ -223,6 +279,9 @@ function loadWorkspace() {
         projects: projects.length ? projects : [{ id: 'project-default', state: structuredClone(defaults) }],
         currentProjectId: currentProjectId || 'project-default',
         modelConfig: normalizeModelConfig(saved.modelConfig || legacyConfig?.state?.modelConfig || legacyConfig?.modelConfig),
+        globalTemplates: Array.isArray(saved.globalTemplates)
+          ? normalizeTemplates(saved.globalTemplates)
+          : mergeTemplateCollections(projects.map((project) => project.state.templates)),
       };
     }
     if (saved && Array.isArray(saved.nodes)) {
@@ -230,6 +289,9 @@ function loadWorkspace() {
         projects: [{ id: 'project-default', state: normalizeProjectState(saved) }],
         currentProjectId: 'project-default',
         modelConfig: normalizeModelConfig(saved.modelConfig),
+        globalTemplates: Array.isArray(saved.globalTemplates)
+          ? normalizeTemplates(saved.globalTemplates)
+          : normalizeTemplates(saved.templates || defaults.templates),
       };
     }
   } catch {}
@@ -237,6 +299,7 @@ function loadWorkspace() {
     projects: [{ id: 'project-default', state: structuredClone(defaults) }],
     currentProjectId: 'project-default',
     modelConfig: normalizeModelConfig(),
+    globalTemplates: normalizeTemplates(defaults.templates),
   };
 }
 
@@ -245,6 +308,7 @@ const promptAgentStore = loadPromptAgentStore();
 let projectRecords = loadedWorkspace.projects;
 let activeProjectId = loadedWorkspace.currentProjectId;
 let sharedModelConfig = loadedWorkspace.modelConfig;
+let globalTemplates = normalizeTemplates(loadedWorkspace.globalTemplates);
 let state = projectRecords.find((project) => project.id === activeProjectId)?.state || projectRecords[0].state;
 if (!state.selectedIds.length) {
   const fallbackNode = state.nodes.find((node) => node.id === state.selectedId) || state.nodes.find((node) => node.type === 'prompt') || state.nodes[0];
@@ -260,10 +324,15 @@ let edgeDragging = null;
 let connectionDragging = null;
 let toastTimer = 0;
 let promptAgentRequestPending = false;
+let promptAgentPanelCloseTimer = 0;
+let promptAgentAttachments = [];
+let promptAgentComposerLoadToken = 0;
+let promptAgentComposerSaveTimer = 0;
+let promptAgentComposerEditVersion = 0;
 let isHistoryTab = false;
-let activeFilter = '全部素材';
 let activeLibraryProject = 'all';
 let activeTemplateCategory = 'all';
+let pendingProjectDeletionId = '';
 let zoom = state.canvasCamera?.zoom ?? 1;
 let panX = state.canvasCamera?.x ?? 0;
 let panY = state.canvasCamera?.y ?? 0;
@@ -272,6 +341,7 @@ let panning = null;
 let marqueeSelecting = null;
 const generationJobs = new Map();
 const generationBatches = new Map();
+const deletedProjectIds = new Set();
 const pendingGenerationCanvasRefresh = new Set();
 let workspaceReady = false;
 let mediaStorageAvailable = false;
@@ -286,10 +356,8 @@ let mediaKeySequence = 0;
 const objectUrlMediaKeys = new Map();
 const mediaSourceCache = new Map();
 const knownMediaKeys = new Set();
-let newProjectStyleReferenceDraft = null;
-let newProjectStyleReferenceDraftUrl = '';
-let editingStyleReferenceDraft = null;
-let editingStyleReferenceDraftUrl = '';
+let newProjectStyleReferenceDraft = [];
+let editingStyleReferenceDraft = [];
 let editingStyleReferenceTouched = false;
 const retiredStyleReferenceUrls = new Set();
 
@@ -299,6 +367,8 @@ const sidebarCollapseButton = $('#sidebarCollapseButton');
 const nodeLayer = $('#nodeLayer');
 const edgeLayer = $('#edgeLayer');
 const inspectorContent = $('#inspectorContent');
+const historyImagePreview = $('#historyImagePreview');
+const historyImagePreviewImage = $('#historyImagePreviewImage');
 const selectionMarquee = $('#selectionMarquee');
 
 function setSidebarCollapsed(collapsed, savePreference = false) {
@@ -315,14 +385,98 @@ function applyCanvasColor(color = canvasColor) {
   document.documentElement.style.setProperty('--canvas', canvasColor);
   const input = $('#canvasColorInput');
   if (input && input.value.toLowerCase() !== canvasColor.toLowerCase()) input.value = canvasColor;
+  const preview = $('#canvasColorPreview');
+  if (preview) preview.style.backgroundColor = canvasColor;
+  document.querySelectorAll('[data-canvas-color]').forEach((button) => {
+    const selected = button.dataset.canvasColor.toLowerCase() === canvasColor.toLowerCase();
+    button.classList.toggle('is-selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
 }
+
+function saveCanvasColor(color) {
+  if (!/^#[0-9a-f]{6}$/i.test(String(color || '').trim())) return;
+  applyCanvasColor(String(color).trim());
+  $('#canvasColorInput')?.setAttribute('aria-invalid', 'false');
+  $('#canvasColorValidation').textContent = '';
+  try { localStorage.setItem(CANVAS_COLOR_STORAGE_KEY, canvasColor); }
+  catch { showToast('画布颜色已调整，但浏览器无法保存此偏好。'); }
+}
+
+function populateGlobalSettingsForms() {
+  $('#endpointInput').value = sharedModelConfig.endpoint || '';
+  $('#modelInput').value = sharedModelConfig.model || '';
+  $('#appIdInput').value = sharedModelConfig.appId || '';
+  $('#appKeyInput').value = sharedModelConfig.appKey || '';
+
+  const agentConfig = promptAgentStore.config;
+  $('#promptAgentEndpoint').value = agentConfig.endpoint || '';
+  $('#promptAgentModel').value = agentConfig.model || '';
+  $('#promptAgentApiKey').value = agentConfig.apiKey || '';
+  $('#promptAgentAppId').value = agentConfig.appId || '';
+  $('#promptAgentAppKey').value = agentConfig.appKey || '';
+  $('#agentSystemPromptDefault').value = window.PromptAgentAdapter?.defaultSystemPrompt?.() || '';
+  $('#agentSystemPromptInput').value = promptAgentStore.systemPrompt || '';
+
+  for (const id of ['modelTestResult', 'promptAgentModelTestResult']) {
+    const result = $(`#${id}`);
+    result.hidden = true;
+    result.textContent = '';
+    result.classList.remove('is-success', 'is-error');
+  }
+  updateModelStatus();
+  updatePromptAgentConfigStatus();
+}
+
+function selectGlobalSettingsTab(tabName) {
+  document.querySelectorAll('[data-global-settings-tab]').forEach((button) => {
+    const selected = button.dataset.globalSettingsTab === tabName;
+    button.classList.toggle('is-active', selected);
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  });
+  document.querySelectorAll('[data-global-settings-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.globalSettingsPanel !== tabName;
+  });
+}
+
+function openGlobalSettings(tabName = 'canvas') {
+  populateGlobalSettingsForms();
+  selectGlobalSettingsTab(tabName);
+  const dialog = $('#globalSettingsDialog');
+  if (!dialog.open) dialog.showModal();
+}
+
+$('#openGlobalSettingsButton').addEventListener('click', () => openGlobalSettings());
+document.querySelectorAll('[data-global-settings-tab]').forEach((button) => {
+  button.addEventListener('click', () => selectGlobalSettingsTab(button.dataset.globalSettingsTab));
+  button.addEventListener('keydown', (event) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const tabs = [...document.querySelectorAll('[data-global-settings-tab]')];
+    const index = tabs.indexOf(button);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next]?.focus();
+    selectGlobalSettingsTab(tabs[next]?.dataset.globalSettingsTab || 'canvas');
+  });
+});
 
 applyCanvasColor();
 $('#canvasColorInput').addEventListener('input', (event) => {
-  applyCanvasColor(event.target.value);
-  try { localStorage.setItem(CANVAS_COLOR_STORAGE_KEY, canvasColor); }
-  catch { showToast('画布颜色已调整，但浏览器无法保存此偏好。'); }
+  const value = event.target.value.trim();
+  const validation = $('#canvasColorValidation');
+  const valid = /^#[0-9a-f]{6}$/i.test(value);
+  event.target.setAttribute('aria-invalid', String(!valid));
+  validation.textContent = valid ? '' : '请输入格式为 #RRGGBB 的 HEX 色值。';
+  if (valid) saveCanvasColor(value);
 });
+$('#canvasColorInput').addEventListener('blur', (event) => {
+  if (/^#[0-9a-f]{6}$/i.test(event.target.value.trim())) return;
+  event.target.value = canvasColor;
+  event.target.setAttribute('aria-invalid', 'false');
+  $('#canvasColorValidation').textContent = '';
+});
+document.querySelectorAll('[data-canvas-color]').forEach((button) => button.addEventListener('click', () => saveCanvasColor(button.dataset.canvasColor)));
 
 try {
   setSidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true');
@@ -399,6 +553,7 @@ function workspaceSnapshot() {
     version: 2,
     currentProjectId: activeProjectId,
     modelConfig: structuredClone(sharedModelConfig),
+    globalTemplates: structuredClone(globalTemplates),
     projects: projectRecords.map(({ id, state: projectState }) => ({ id, state: structuredClone(projectState) })),
   };
 }
@@ -455,8 +610,11 @@ async function saveWorkspaceSnapshot(snapshot, revision) {
     for (const item of projectState.generations || []) {
       await prepareStoredImage(item, imageOwnerKey(project.id, 'generation', item.id), referencedKeys, remoteImageCount);
     }
-    if (projectState.styleReference) {
-      await prepareStoredImage(projectState.styleReference, imageOwnerKey(project.id, 'style-reference', 'global'), referencedKeys, remoteImageCount);
+    const styleReferences = Array.isArray(projectState.styleReferences)
+      ? projectState.styleReferences
+      : (projectState.styleReference ? [projectState.styleReference] : []);
+    for (const [index, reference] of styleReferences.entries()) {
+      await prepareStoredImage(reference, imageOwnerKey(project.id, 'style-reference', reference.id || index), referencedKeys, remoteImageCount);
     }
   }
 
@@ -468,10 +626,21 @@ async function pruneUnusedMedia(referencedKeys, revision) {
   if (revision !== persistenceRevision) return;
   const storedWorkspace = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
   for (const project of storedWorkspace?.projects || []) {
-    for (const item of [...(project.state?.nodes || []), ...(project.state?.generations || []), project.state?.styleReference].filter(Boolean)) {
+    const styleReferences = Array.isArray(project.state?.styleReferences)
+      ? project.state.styleReferences
+      : [project.state?.styleReference];
+    for (const item of [...(project.state?.nodes || []), ...(project.state?.generations || []), ...styleReferences].filter(Boolean)) {
       if (item.assetKey) referencedKeys.add(item.assetKey);
     }
   }
+  try {
+    const storedAgent = JSON.parse(localStorage.getItem(PROMPT_AGENT_STORAGE_KEY) || 'null');
+    for (const project of Object.values(storedAgent?.projects || {})) {
+      for (const attachment of [...(project.composerAttachments || []), ...(project.messages || []).flatMap((message) => message.attachments || [])]) {
+        if (attachment?.assetKey) referencedKeys.add(attachment.assetKey);
+      }
+    }
+  } catch {}
   await useMediaStore('readwrite', (store) => {
     const request = store.getAllKeys();
     request.onsuccess = () => {
@@ -556,7 +725,9 @@ async function restoreWorkspaceMedia() {
     const mediaItems = [
       ...(project.state.nodes || []).map((item) => ({ collection: 'node', id: item.id, item })),
       ...(project.state.generations || []).map((item) => ({ collection: 'generation', id: item.id, item })),
-      ...(project.state.styleReference ? [{ collection: 'style-reference', id: 'global', item: project.state.styleReference }] : []),
+      ...(Array.isArray(project.state.styleReferences)
+        ? project.state.styleReferences.map((item, index) => ({ collection: 'style-reference', id: item.id || index, item }))
+        : (project.state.styleReference ? [{ collection: 'style-reference', id: 'global', item: project.state.styleReference }] : [])),
     ];
     for (const { collection, id, item } of mediaItems) {
       if (!item.assetKey || item.src) continue;
@@ -572,6 +743,7 @@ async function restoreWorkspaceMedia() {
       knownMediaKeys.add(key);
       mediaSourceCache.set(imageOwnerKey(project.id, collection, id), { source: url, key });
     }
+    project.state.styleReference = project.state.styleReferences?.[0] || project.state.styleReference || null;
   }
   return missing;
 }
@@ -600,6 +772,7 @@ async function initializeWorkspace() {
   if (missing) showToast(`${missing} 个本机素材文件未找到；其余项目数据已恢复。`);
   renderTemplates();
   renderAll();
+  void restorePromptAgentComposer(activeProjectId);
   requestAnimationFrame(() => {
     if (cameraReady) applyCamera();
     else fitCanvas();
@@ -683,6 +856,9 @@ function updateGenerationControls() {
 function updatePromptAgentWidgetStatus() {
   const currentProjectData = promptAgentStore.projects[activeProjectId];
   const pendingCount = Array.isArray(currentProjectData?.proposal) ? currentProjectData.proposal.length : 0;
+  const latestAssistantMessage = [...(currentProjectData?.messages || [])].reverse().find((message) => message.role === 'assistant');
+  const hasUnreadError = Boolean(latestAssistantMessage?.isError) && latestAssistantMessage.id !== currentProjectData?.readErrorMessageId;
+  const hasUnreadProposal = pendingCount > 0 && !currentProjectData?.proposalRead && !hasUnreadError;
   const configured = !promptAgentConfigError(promptAgentStore.config);
   const workingBadge = $('#promptAgentWorkingBadge');
   const pendingBadge = $('#promptAgentPendingBadge');
@@ -690,17 +866,21 @@ function updatePromptAgentWidgetStatus() {
   if (!workingBadge || !pendingBadge || !toggle) return;
 
   workingBadge.hidden = !promptAgentRequestPending;
-  pendingBadge.hidden = pendingCount === 0;
+  pendingBadge.hidden = true;
   pendingBadge.textContent = pendingCount ? String(Math.min(pendingCount, 9)) + (pendingCount > 9 ? '+' : '') : '';
 
   const statusMessages = [];
+  if (latestAssistantMessage?.isError) statusMessages.push('最近一次请求异常');
   if (promptAgentRequestPending) statusMessages.push('正在整理方案');
   if (pendingCount) statusMessages.push(`有 ${pendingCount} 项待确认`);
   const summary = statusMessages.join('，') || (configured ? '当前没有待处理的 Agent 工作' : '需要配置大语言模型');
   toggle.disabled = !configured;
   toggle.classList.toggle('is-unconfigured', !configured);
-  toggle.title = configured ? `提示词 Agent：${summary}` : '需要配置大语言模型';
-  toggle.setAttribute('aria-label', `提示词 Agent，${summary}`);
+  toggle.classList.toggle('is-working', promptAgentRequestPending);
+  toggle.classList.toggle('has-unread-proposal', hasUnreadProposal && !promptAgentRequestPending);
+  toggle.classList.toggle('has-error', hasUnreadError);
+  toggle.title = configured ? `纸间Agent助手：${summary}` : '需要配置大语言模型';
+  toggle.setAttribute('aria-label', `纸间Agent助手，${summary}`);
   $('#promptAgentPanelContext').textContent = `当前项目：${state.project || '未命名项目'}`;
 }
 
@@ -723,13 +903,12 @@ function renderNodes() {
       const outputMode = node.outputMode || state.outputMode;
       const hasImageInputs = state.edges.some(([from, to]) => to === node.id && state.nodes.some((input) => input.id === from && ['reference', 'output'].includes(input.type) && input.src));
       const imageMode = hasImageInputs ? '图生图' : '文生图';
-      const styleLabel = state.style ? '项目风格' : '未设置风格';
       const pendingCount = getPendingGenerationCount(activeProjectId, node.id);
       const generationProgress = getGenerationProgress(activeProjectId, node.id);
       const generateControl = pendingCount
         ? `${generationSpinnerMarkup()}生成中 ${generationProgress.completed}/${generationProgress.total}`
         : `${icon('spark')}生成图片`;
-      body = `<div class="node-prompt-body"><textarea class="node-prompt-editor" data-prompt-editor="${node.id}" aria-label="编辑 ${escapeHtml(node.title)} 的画面描述" placeholder="写下画面主体、动作和场景；不连接参考图即可文生图">${escapeHtml(node.prompt || '')}</textarea><div class="node-prompt-fields"><span class="node-field-chip" title="来源：项目全局设定中的「统一风格提示词」。${escapeHtml(state.style || '尚未填写')}">${styleLabel}</span><span class="node-field-chip">画幅 ${escapeHtml(state.aspectRatio)}</span><span class="node-field-chip">${escapeHtml(outputMode)}</span><span class="node-field-chip">${imageMode}</span></div><div class="node-prompt-actions"><button class="prompt-mode-button ${node.composeMode ? 'is-active' : ''}" type="button" data-compose-mode="${node.id}" aria-pressed="${Boolean(node.composeMode)}" title="切换多图合成规则，不会发起模型请求；点击「生成图片」才会生成">${icon('layers')}${composeLabel}</button><label class="generation-count-control prompt-generation-count-control" title="设置本次生成张数"><select data-generation-count data-node-id="${node.id}" aria-label="每次生成图片数量">${generationCountOptionsMarkup(Number(node.generationCount) || generationCount)}</select><span>张</span></label><button class="prompt-generate-button" type="button" data-generate-node="${node.id}" ${pendingCount ? 'disabled aria-busy="true"' : 'aria-busy="false"'}>${generateControl}</button></div></div>`;
+      body = `<div class="node-prompt-body"><textarea class="node-prompt-editor" data-prompt-editor="${node.id}" aria-label="编辑 ${escapeHtml(node.title)} 的画面描述" placeholder="写下画面主体、动作和场景；不连接参考图即可文生图">${escapeHtml(node.prompt || '')}</textarea><div class="node-prompt-fields"><span class="node-field-chip">画幅 ${escapeHtml(state.aspectRatio)}</span><span class="node-field-chip">${escapeHtml(outputMode)}</span><span class="node-field-chip">${imageMode}</span></div><div class="node-prompt-actions"><button class="prompt-mode-button ${node.composeMode ? 'is-active' : ''}" type="button" data-compose-mode="${node.id}" aria-pressed="${Boolean(node.composeMode)}" title="切换多图合成规则，不会发起模型请求；点击「生成图片」才会生成">${icon('layers')}${composeLabel}</button><label class="generation-count-control prompt-generation-count-control" title="设置本次生成张数"><select data-generation-count data-node-id="${node.id}" aria-label="每次生成图片数量">${generationCountOptionsMarkup(Number(node.generationCount) || generationCount)}</select><span>张</span></label><button class="prompt-generate-button" type="button" data-generate-node="${node.id}" ${pendingCount ? 'disabled aria-busy="true"' : 'aria-busy="false"'}>${generateControl}</button></div></div>`;
     } else if (node.type === 'output') {
       const statusClass = node.status === '已通过' ? 'is-approved' : '';
       body = `${node.src ? `<img class="node-output-image" src="${node.src}" alt="${escapeHtml(node.title)}"/>` : '<div class="node-output-empty">等待模型返回图片</div>'}<div class="node-output-meta"><span>${escapeHtml(node.dimensions || `${state.aspectRatio} · 新版本`)}</span><span class="review-state ${statusClass}">${escapeHtml(node.status || '待审核')}</span></div>`;
@@ -781,7 +960,10 @@ function flushPendingGenerationCanvasRefresh() {
 
 function refreshCompletedGeneration(projectId) {
   renderProjectList();
-  if (activeProjectId !== projectId) return;
+  if (activeProjectId !== projectId) {
+    if (activeView === 'library') renderLibrary();
+    return;
+  }
   pendingGenerationCanvasRefresh.add(projectId);
   flushPendingGenerationCanvasRefresh();
 }
@@ -836,10 +1018,6 @@ function renderEdges() {
   edgeLayer.innerHTML = `${defs}${paths}${connectionPreview}`;
 }
 
-function renderStyleSummary() {
-  return `<div class="style-summary"><div class="style-summary-copy"><strong>项目视觉设定</strong><span>${escapeHtml(state.style)}</span></div></div>`;
-}
-
 function renderOutputSourceSummary(outputNode) {
   const sourceIds = state.edges.filter(([, to]) => to === outputNode.id).map(([from]) => from);
   const promptNode = sourceIds.map((id) => state.nodes.find((node) => node.id === id)).find((node) => node && ['prompt', 'compose'].includes(node.type));
@@ -852,6 +1030,7 @@ function renderOutputSourceSummary(outputNode) {
 function renderInspector() {
   const node = getSelectedNode();
   if (isHistoryTab) {
+    hideHistoryImagePreview();
     inspectorContent.innerHTML = state.generations.length ? `<div class="history-list">${state.generations.map((item) => `<div class="history-item" data-history-id="${item.id}"><img src="${item.src}" alt=""/><div><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(item.time)} · ${escapeHtml(item.status)}</span></div><button class="icon-button tiny" type="button" data-restore-history="${item.id}" title="查看记录">↗</button></div>`).join('')}</div>` : '<div class="empty-history">没有生成记录</div>';
     return;
   }
@@ -865,18 +1044,15 @@ function renderInspector() {
     inspectorContent.innerHTML = `
       <section class="inspector-section">
         <div class="section-heading"><strong>提示词</strong><button type="button" data-open-templates>选择模板 ↗</button></div>
-        <label class="field-label" for="promptInput">画面描述</label>
-        <textarea class="text-area" id="promptInput" placeholder="写下画面主体、动作和场景…">${escapeHtml(node.prompt || '')}</textarea>
+        <textarea class="text-area" id="promptInput" aria-label="画面描述" placeholder="写下画面主体、动作和场景…">${escapeHtml(node.prompt || '')}</textarea>
         <p class="helper-copy">不连接参考图即可文生图；连接参考图后会按用途随描述一起发送。合成模式可在画布描述卡片中开启。</p>
       </section>
-      <section class="inspector-section"><div class="section-heading"><strong>项目风格</strong><button type="button" data-edit-style>编辑</button></div>${renderStyleSummary()}<label class="field-label" for="styleInput" style="margin-top:11px">统一风格描述</label><textarea class="text-area style-input" id="styleInput">${escapeHtml(state.style)}</textarea><p class="helper-copy">每次生成时会把这段设定追加到实际模型请求中，并要求模型遵循。</p></section>
       <section class="inspector-section"><div class="section-heading"><strong>连接的参考图</strong><button type="button" data-add="reference">＋ 添加</button></div>${connectedReferences(node.id)}</section>
       <section class="inspector-section"><div class="field-stack"><div><label class="field-label" for="aspectSelect">画幅比例</label><select class="select-input" id="aspectSelect"><option ${state.aspectRatio === '4:3' ? 'selected' : ''}>4:3</option><option ${state.aspectRatio === '16:9' ? 'selected' : ''}>16:9</option><option ${state.aspectRatio === '1:1' ? 'selected' : ''}>1:1</option><option ${state.aspectRatio === '3:4' ? 'selected' : ''}>3:4</option></select></div><div><label class="field-label" for="outputModeSelect">输出类型</label><select class="select-input" id="outputModeSelect"><option ${state.outputMode === '场景插画' ? 'selected' : ''}>场景插画</option><option ${state.outputMode === '单体素材' ? 'selected' : ''}>单体素材</option><option ${state.outputMode === '透明背景 PNG' ? 'selected' : ''}>透明背景 PNG</option><option ${state.outputMode === '分解素材组' ? 'selected' : ''}>分解素材组</option></select></div></div></section>
       <button class="primary-button inspector-generate" type="button" data-generate>${icon('spark')}生成新版本</button>`;
   } else if (node.type === 'reference') {
     inspectorContent.innerHTML = `
-      <section class="inspector-section"><div class="section-heading"><strong>参考图片</strong><button type="button" data-replace-reference="${node.id}">替换</button></div><img class="asset-thumb-large reference-preview-large" src="${node.src}" alt="${escapeHtml(node.title)}"/><div class="field-stack" style="margin-top:13px"><div><label class="field-label" for="referenceTitle">素材名称</label><input class="text-input" id="referenceTitle" value="${escapeHtml(node.title)}"/></div><div><label class="field-label" for="referenceRole">参考用途</label><select class="select-input" id="referenceRole"><option ${node.role === '主体造型' ? 'selected' : ''}>主体造型</option><option ${node.role === '风格与质感' ? 'selected' : ''}>风格与质感</option><option ${node.role === '场景与色彩' ? 'selected' : ''}>场景与色彩</option><option ${node.role === '构图与留白' ? 'selected' : ''}>构图与留白</option><option>其他</option></select></div></div><p class="helper-copy">在画布中连接到描述节点，即可把这张图作为生成参考。</p><div class="inspector-actions"><button class="action-button dark wide" type="button" data-remove-bg="${node.id}">${icon('cut')}抠透明 PNG</button></div><p class="helper-copy">抠图会保留原图，并把结果作为新素材节点添加到画布；最终透明效果以模型输出为准。</p></section>
-      <section class="inspector-section"><div class="section-heading"><strong>项目风格</strong><button type="button" data-edit-style>编辑</button></div>${renderStyleSummary()}</section>
+      <section class="inspector-section"><div class="section-heading"><strong>参考图片</strong><button type="button" data-replace-reference="${node.id}">替换</button></div><img class="asset-thumb-large reference-preview-large" src="${node.src}" alt="${escapeHtml(node.title)}"/><div class="field-stack" style="margin-top:13px"><div><label class="field-label" for="referenceTitle">素材名称</label><input class="text-input" id="referenceTitle" value="${escapeHtml(node.title)}"/></div><div><label class="field-label" for="referenceRole">参考用途</label><select class="select-input" id="referenceRole"><option ${node.role === '主体造型' ? 'selected' : ''}>主体造型</option><option ${node.role === '风格与质感' ? 'selected' : ''}>风格与质感</option><option ${node.role === '场景与色彩' ? 'selected' : ''}>场景与色彩</option><option ${node.role === '构图与留白' ? 'selected' : ''}>构图与留白</option><option>其他</option></select></div></div><div class="inspector-actions"><button class="action-button dark wide" type="button" data-remove-bg="${node.id}">${icon('cut')}抠透明 PNG</button></div><p class="helper-copy">抠图会保留原图，并把结果作为新素材节点添加到画布；最终透明效果以模型输出为准。</p></section>
       <button class="action-button" type="button" data-remove-node="${node.id}" style="width:100%">从画布移除</button>`;
   } else if (node.type === 'output') {
     inspectorContent.innerHTML = `
@@ -884,9 +1060,66 @@ function renderInspector() {
       ${node.src ? `<section class="inspector-section"><div class="section-heading"><strong>导出与编辑</strong></div><div class="inspector-actions"><button class="action-button" type="button" data-copy-image="${node.id}">${icon('copy')}复制图片</button><button class="action-button" type="button" data-download-image="${node.id}">${icon('download')}下载图片</button><button class="action-button" type="button" data-remove-bg="${node.id}">${icon('cut')}抠透明 PNG</button><button class="action-button" type="button" data-edit-output="${node.id}">${icon('spark')}继续编辑</button></div><p class="helper-copy">抠图需要在模型设置中接入支持图像编辑的接口。</p></section>` : ''}
       <section class="inspector-section"><div class="section-heading"><strong>来源</strong></div>${renderOutputSourceSummary(node)}</section>`;
   } else {
-    inspectorContent.innerHTML = `<section class="inspector-section"><div class="section-heading"><strong>合成画布</strong><span class="node-tag">${icon('layers')}多图合成</span></div><label class="field-label" for="composePrompt">合成描述</label><textarea class="text-area" id="composePrompt" placeholder="描述主体、背景和画面布局">${escapeHtml(node.prompt || '')}</textarea><p class="helper-copy">把参考图和素材节点连入此节点，描述它们如何组合成一张图。</p></section><section class="inspector-section">${renderStyleSummary()}</section><button class="primary-button inspector-generate" type="button" data-generate>${icon('spark')}生成合成图</button>`;
+    inspectorContent.innerHTML = `<section class="inspector-section"><div class="section-heading"><strong>合成画布</strong><span class="node-tag">${icon('layers')}多图合成</span></div><label class="field-label" for="composePrompt">合成描述</label><textarea class="text-area" id="composePrompt" placeholder="描述主体、背景和画面布局">${escapeHtml(node.prompt || '')}</textarea><p class="helper-copy">把参考图和素材节点连入此节点，描述它们如何组合成一张图。</p></section><button class="primary-button inspector-generate" type="button" data-generate>${icon('spark')}生成合成图</button>`;
   }
 }
+
+let activeHistoryPreviewRow = null;
+
+function positionHistoryImagePreview() {
+  if (!activeHistoryPreviewRow || historyImagePreview.hidden) return;
+  const inspector = $('#inspector');
+  const rowRect = activeHistoryPreviewRow.getBoundingClientRect();
+  const inspectorRect = inspector.getBoundingClientRect();
+  const previewRect = historyImagePreview.getBoundingClientRect();
+  const left = Math.max(10, Math.min(inspectorRect.left - previewRect.width - 12, window.innerWidth - previewRect.width - 10));
+  const top = Math.max(10, Math.min(rowRect.top + (rowRect.height - previewRect.height) / 2, window.innerHeight - previewRect.height - 10));
+  historyImagePreview.style.left = left + 'px';
+  historyImagePreview.style.top = top + 'px';
+}
+
+function showHistoryImagePreview(row) {
+  const thumbnail = row?.querySelector(':scope > img');
+  const source = thumbnail?.currentSrc || thumbnail?.src;
+  if (!source) return;
+  activeHistoryPreviewRow = row;
+  if (historyImagePreviewImage.src !== source) historyImagePreviewImage.src = source;
+  historyImagePreview.hidden = false;
+  historyImagePreview.setAttribute('aria-hidden', 'false');
+  historyImagePreview.classList.add('is-visible');
+  requestAnimationFrame(positionHistoryImagePreview);
+}
+
+function hideHistoryImagePreview() {
+  activeHistoryPreviewRow = null;
+  historyImagePreview.classList.remove('is-visible');
+  historyImagePreview.hidden = true;
+  historyImagePreview.setAttribute('aria-hidden', 'true');
+}
+
+historyImagePreviewImage.addEventListener('load', positionHistoryImagePreview);
+historyImagePreviewImage.addEventListener('error', hideHistoryImagePreview);
+inspectorContent.addEventListener('pointerover', (event) => {
+  const row = event.target.closest('.history-item');
+  if (!row || row.contains(event.relatedTarget)) return;
+  showHistoryImagePreview(row);
+});
+inspectorContent.addEventListener('pointerout', (event) => {
+  const row = event.target.closest('.history-item');
+  if (!row || row.contains(event.relatedTarget)) return;
+  hideHistoryImagePreview();
+});
+inspectorContent.addEventListener('focusin', (event) => {
+  const row = event.target.closest('.history-item');
+  if (row) showHistoryImagePreview(row);
+});
+inspectorContent.addEventListener('focusout', (event) => {
+  const row = event.target.closest('.history-item');
+  if (!row || row.contains(event.relatedTarget)) return;
+  hideHistoryImagePreview();
+});
+inspectorContent.addEventListener('scroll', positionHistoryImagePreview, { passive: true });
+window.addEventListener('resize', positionHistoryImagePreview);
 
 function connectedReferences(promptId) {
   const refs = state.edges.filter(([, to]) => to === promptId).map(([from]) => state.nodes.find((node) => node.id === from)).filter((node) => node?.src && ['reference', 'output'].includes(node.type));
@@ -934,13 +1167,215 @@ function persistPromptAgentStore() {
 
 function promptAgentProjectData(projectId = activeProjectId) {
   if (!promptAgentStore.projects[projectId]) {
-    promptAgentStore.projects[projectId] = { goal: '', count: 4, variation: '', messages: [], proposal: [], drafts: [] };
+    promptAgentStore.projects[projectId] = { goal: '', count: 4, variation: '', composerText: '', composerAttachments: [], messages: [], proposalRead: false, readErrorMessageId: '', proposal: [], drafts: [] };
   }
   const saved = promptAgentStore.projects[projectId];
+  if (typeof saved.composerText !== 'string') saved.composerText = '';
+  if (!Array.isArray(saved.composerAttachments)) saved.composerAttachments = [];
   if (!Array.isArray(saved.messages)) saved.messages = [];
+  if (typeof saved.proposalRead !== 'boolean') saved.proposalRead = false;
+  if (typeof saved.readErrorMessageId !== 'string') saved.readErrorMessageId = '';
+  saved.messages.forEach((message) => {
+    if (!message.id) message.id = makeId('agent-message');
+  });
   if (!Array.isArray(saved.proposal)) saved.proposal = [];
   if (!Array.isArray(saved.drafts)) saved.drafts = [];
   return saved;
+}
+
+function attachmentStorageRecord(attachment) {
+  return {
+    kind: attachment.kind,
+    name: attachment.name,
+    mimeType: attachment.mimeType || '',
+    assetKey: attachment.kind === 'image' ? attachment.assetKey || '' : '',
+    text: attachment.kind === 'document' ? String(attachment.text || '').slice(0, 60000) : '',
+    size: Number(attachment.size) || 0,
+    truncated: Boolean(attachment.truncated),
+  };
+}
+
+function savePromptAgentComposer(projectId = activeProjectId) {
+  const saved = promptAgentProjectData(projectId);
+  saved.composerText = $('#promptAgentInput').value;
+  saved.composerAttachments = promptAgentAttachments.map(attachmentStorageRecord);
+  window.clearTimeout(promptAgentComposerSaveTimer);
+  if (!persistPromptAgentStore()) showToast('Agent 草稿存储空间不足，当前输入暂未保存。', 'error');
+}
+
+function revokePromptAgentAttachmentPreviews(attachments = promptAgentAttachments) {
+  attachments.forEach((attachment) => {
+    if (attachment.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(attachment.previewUrl);
+  });
+}
+
+function renderPromptAgentAttachments() {
+  const list = $('#promptAgentAttachmentList');
+  if (!list) return;
+  list.hidden = !promptAgentAttachments.length;
+  list.innerHTML = promptAgentAttachments.map((attachment, index) => `
+    <div class="agent-attachment-chip${attachment.unavailable ? ' is-unavailable' : ''}" title="${escapeHtml(attachment.unavailable ? `${attachment.name}（本机图片文件暂时不可用）` : attachment.name)}">
+      ${attachment.kind === 'image' && attachment.previewUrl
+        ? `<img src="${escapeHtml(attachment.previewUrl)}" alt="" />`
+        : `<span class="agent-attachment-type">${attachment.kind === 'image' ? icon('image') : icon('text')}</span>`}
+      <span class="agent-attachment-name">${escapeHtml(attachment.name)}</span>
+      <button type="button" data-remove-agent-attachment="${index}" aria-label="移除附件：${escapeHtml(attachment.name)}" title="移除">×</button>
+    </div>`).join('');
+}
+
+async function restorePromptAgentComposer(projectId = activeProjectId) {
+  const token = ++promptAgentComposerLoadToken;
+  const editVersion = promptAgentComposerEditVersion;
+  const saved = promptAgentProjectData(projectId);
+  const restored = [];
+  for (const item of saved.composerAttachments) {
+    if (item.kind !== 'image') {
+      restored.push({ ...item });
+      continue;
+    }
+    if (!item.assetKey) {
+      restored.push({ ...item, unavailable: true });
+      continue;
+    }
+    try {
+      const blob = await readMediaAsset(item.assetKey);
+      if (!(blob instanceof Blob)) {
+        restored.push({ ...item, unavailable: true });
+        continue;
+      }
+      restored.push({ ...item, blob, previewUrl: URL.createObjectURL(blob) });
+    } catch { restored.push({ ...item, unavailable: true }); }
+  }
+  if (token !== promptAgentComposerLoadToken || projectId !== activeProjectId) {
+    revokePromptAgentAttachmentPreviews(restored);
+    return;
+  }
+  if (editVersion === promptAgentComposerEditVersion) {
+    revokePromptAgentAttachmentPreviews();
+    promptAgentAttachments = restored;
+  } else {
+    const loadedImages = new Map(restored.filter((item) => item.kind === 'image' && item.assetKey).map((item) => [item.assetKey, item]));
+    const usedKeys = new Set();
+    promptAgentAttachments = promptAgentAttachments.map((item) => {
+      const loaded = item.kind === 'image' ? loadedImages.get(item.assetKey) : null;
+      if (!loaded) return item;
+      usedKeys.add(item.assetKey);
+      if (item.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
+      return loaded;
+    });
+    revokePromptAgentAttachmentPreviews(restored.filter((item) => !usedKeys.has(item.assetKey)));
+  }
+  renderPromptAgentAttachments();
+}
+
+async function addPromptAgentFiles(files) {
+  const ownerProjectId = activeProjectId;
+  const ownerData = promptAgentProjectData(ownerProjectId);
+  const existingAttachments = ownerProjectId === activeProjectId
+    ? promptAgentAttachments.map(attachmentStorageRecord)
+    : ownerData.composerAttachments;
+  const candidates = [...files].filter((file) => file instanceof File);
+  if (!candidates.length) return;
+  const remainingCount = Math.max(0, 8 - existingAttachments.length);
+  const selected = candidates.slice(0, remainingCount);
+  if (!selected.length) {
+    showToast('每条 Agent 消息最多添加 8 个附件。', 'error');
+    return;
+  }
+  if (selected.length < candidates.length) showToast('每条 Agent 消息最多添加 8 个附件，超出的文件未添加。');
+  const currentBytes = existingAttachments.reduce((total, item) => total + (item.size || 0), 0);
+  let acceptedBytes = currentBytes;
+  const addedAttachments = [];
+  for (const file of selected) {
+    if (file.size > window.PromptAgentAttachments.MAX_FILE_BYTES) {
+      showToast(`「${file.name}」超过 15 MB，未添加。`, 'error');
+      continue;
+    }
+    if (acceptedBytes + file.size > 24 * 1024 * 1024) {
+      showToast('单条消息附件总大小不能超过 24 MB。', 'error');
+      break;
+    }
+    try {
+      const parsed = await window.PromptAgentAttachments.readDocument(file);
+      const attachment = { ...parsed, size: Number(parsed.size) || file.size };
+      if (attachment.size > window.PromptAgentAttachments.MAX_FILE_BYTES) {
+        throw new Error(`「${file.name}」转换后超过 15 MB，未添加。`);
+      }
+      if (acceptedBytes + attachment.size > 24 * 1024 * 1024) {
+        throw new Error('单条消息附件总大小不能超过 24 MB。');
+      }
+      if (attachment.kind === 'image') {
+        const blob = attachment.blob instanceof Blob ? attachment.blob : file.slice(0, file.size, attachment.mimeType);
+        const assetKey = await makeMediaKey(blob);
+        if (!knownMediaKeys.has(assetKey)) {
+          await writeMediaAsset(assetKey, blob);
+          knownMediaKeys.add(assetKey);
+        }
+        attachment.assetKey = assetKey;
+        attachment.blob = blob;
+        attachment.previewUrl = URL.createObjectURL(blob);
+        delete attachment.dataUrl;
+      }
+      addedAttachments.push(attachment);
+      acceptedBytes += attachment.size;
+      if (attachment.kind === 'image') {
+        ownerData.composerAttachments = [...existingAttachments, ...addedAttachments.map(attachmentStorageRecord)];
+        persistPromptAgentStore();
+      }
+    } catch (error) {
+      showToast(error?.message || `无法读取「${file.name}」。`, 'error');
+    }
+  }
+  if (ownerProjectId === activeProjectId) {
+    promptAgentAttachments.push(...addedAttachments);
+    if (addedAttachments.length) promptAgentComposerEditVersion += 1;
+    renderPromptAgentAttachments();
+    savePromptAgentComposer(ownerProjectId);
+    if (promptAgentAttachments.length) $('#promptAgentResultStatus').textContent = `已添加 ${promptAgentAttachments.length} 个附件；发送时会一并交给大语言模型读取。`;
+  } else if (addedAttachments.length) {
+    ownerData.composerAttachments = [...existingAttachments, ...addedAttachments.map(attachmentStorageRecord)];
+    if (!persistPromptAgentStore()) showToast('Agent 草稿存储空间不足，附件暂未保存。', 'error');
+    showToast(`附件已保存在「${projectRecords.find((project) => project.id === ownerProjectId)?.state.project || '原项目'}」的 Agent 草稿中。`);
+    revokePromptAgentAttachmentPreviews(addedAttachments);
+  }
+}
+
+async function resolveAgentMessageForRequest(message, limits) {
+  const attachments = [];
+  let omitted = false;
+  for (const item of message.attachments || []) {
+    if (item.kind === 'document') {
+      const availableChars = Math.max(0, limits.documentChars);
+      if (!availableChars) { omitted = true; continue; }
+      const text = String(item.text || '');
+      const includedText = text.slice(0, availableChars);
+      limits.documentChars -= includedText.length;
+      attachments.push({ ...item, text: includedText, truncated: item.truncated || includedText.length < text.length });
+      if (includedText.length < text.length) omitted = true;
+      continue;
+    }
+    if (item.kind !== 'image') continue;
+    let blob = item.blob;
+    if (!(blob instanceof Blob) && item.assetKey) blob = await readMediaAsset(item.assetKey);
+    if (!(blob instanceof Blob)) throw new Error(`本机找不到图片附件「${item.name || '图片'}」，请重新添加。`);
+    const size = Number(item.size) || blob.size;
+    if (limits.imageBytes + size > limits.maxImageBytes) { omitted = true; continue; }
+    limits.imageBytes += size;
+    attachments.push({ ...item, dataUrl: await blobToDataUrl(blob) });
+  }
+  const content = omitted
+    ? `${message.content}\n（本次请求已按大小限制省略较早或超长的部分附件；需要查看时请重新发送。）`
+    : message.content;
+  return { role: message.role, content, attachments };
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('无法读取图片附件内容。'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function readPromptAgentConfigForm() {
@@ -973,20 +1408,54 @@ function updatePromptAgentConfigStatus() {
 
 function openPromptAgentDialog() {
   const projectId = activeProjectId;
+  const saved = promptAgentProjectData(projectId);
+  let readStateChanged = false;
+  if (saved.proposal.length && !saved.proposalRead) {
+    saved.proposalRead = true;
+    readStateChanged = true;
+  }
+  const latestAssistantMessage = [...saved.messages].reverse().find((message) => message.role === 'assistant');
+  if (latestAssistantMessage?.isError && latestAssistantMessage.id !== saved.readErrorMessageId) {
+    saved.readErrorMessageId = latestAssistantMessage.id;
+    readStateChanged = true;
+  }
+  if (readStateChanged) persistPromptAgentStore();
+  const panel = $('#promptAgentPanel');
+  window.clearTimeout(promptAgentPanelCloseTimer);
   $('#promptAgentResultStatus').textContent = '';
   updatePromptAgentConfigStatus();
   renderPromptAgentChat(projectId);
   renderPromptAgentDrafts(projectId);
-  $('#promptAgentPanel').hidden = false;
+  panel.hidden = false;
+  panel.classList.remove('is-closing', 'is-opening');
+  void panel.offsetWidth;
+  panel.classList.add('is-opening');
+  panel.addEventListener('animationend', (event) => {
+    if (event.target === panel && event.animationName === 'agent-panel-expand') panel.classList.remove('is-opening');
+  }, { once: true });
   $('#promptAgentToggleButton').setAttribute('aria-expanded', 'true');
   updatePromptAgentWidgetStatus();
   requestAnimationFrame(() => $('#promptAgentInput').focus());
 }
 
 function closePromptAgentWidget() {
-  $('#promptAgentPanel').hidden = true;
+  const panel = $('#promptAgentPanel');
+  if (panel.hidden || panel.classList.contains('is-closing')) return;
+  panel.classList.remove('is-opening');
+  panel.classList.add('is-closing');
   $('#promptAgentToggleButton').setAttribute('aria-expanded', 'false');
   $('#promptAgentToggleButton').focus({ preventScroll: true });
+  const finishClose = (event) => {
+    if (event && event.target !== panel) return;
+    if (!panel.classList.contains('is-closing')) return;
+    window.clearTimeout(promptAgentPanelCloseTimer);
+    panel.removeEventListener('animationend', finishClose);
+    panel.hidden = true;
+    panel.classList.remove('is-closing');
+  };
+  panel.addEventListener('animationend', finishClose);
+  window.clearTimeout(promptAgentPanelCloseTimer);
+  promptAgentPanelCloseTimer = window.setTimeout(() => finishClose(), 240);
 }
 
 function togglePromptAgentWidget() {
@@ -995,13 +1464,35 @@ function togglePromptAgentWidget() {
 }
 
 function openPromptAgentModelDialog() {
-  const config = promptAgentStore.config;
-  $('#promptAgentEndpoint').value = config.endpoint;
-  $('#promptAgentModel').value = config.model;
-  $('#promptAgentApiKey').value = config.apiKey;
-  $('#promptAgentAppId').value = config.appId;
-  $('#promptAgentAppKey').value = config.appKey;
-  $('#promptAgentModelDialog').showModal();
+  openGlobalSettings('language-model');
+}
+
+async function checkPromptAgentModelConfig() {
+  const button = $('#testPromptAgentConfig');
+  const result = $('#promptAgentModelTestResult');
+  const config = readPromptAgentConfigForm();
+  const configError = promptAgentConfigError(config);
+  result.hidden = false;
+  result.classList.remove('is-success', 'is-error');
+  if (configError) {
+    result.textContent = configError;
+    result.classList.add('is-error');
+    return;
+  }
+  button.disabled = true;
+  button.textContent = '正在检测…';
+  result.textContent = '正在发送一次简短对话请求以检测接口、鉴权和模型；会产生一次模型调用。';
+  try {
+    const response = await window.PromptAgentAdapter.testConnection(config);
+    result.textContent = `连接成功，模型已返回内容：${response.slice(0, 240)}`;
+    result.classList.add('is-success');
+  } catch (error) {
+    result.textContent = error?.message || '检测失败，请检查接口配置。';
+    result.classList.add('is-error');
+  } finally {
+    button.disabled = false;
+    button.textContent = '检测是否可用';
+  }
 }
 
 function savePromptAgentConfig() {
@@ -1015,7 +1506,6 @@ function savePromptAgentConfig() {
   const saved = persistPromptAgentStore();
   updatePromptAgentConfigStatus();
   if (saved) {
-    $('#promptAgentModelDialog').close();
     showToast('大语言模型接口已单独保存在本机。');
   } else showToast('大语言模型配置未能保存，请检查浏览器本机存储。', 'error');
   return saved;
@@ -1026,27 +1516,59 @@ function clearPromptAgentConfig() {
   persistPromptAgentStore();
   updatePromptAgentConfigStatus();
   $('#promptAgentModelConfigForm').reset();
-  $('#promptAgentModelDialog').close();
   showToast('大语言模型接口配置已清除。');
+}
+
+function saveAgentSystemPrompt() {
+  const value = $('#agentSystemPromptInput').value.trim();
+  const status = $('#agentSystemPromptSaveStatus');
+  promptAgentStore.systemPrompt = value.slice(0, 20000);
+  const saved = persistPromptAgentStore();
+  status.textContent = saved ? (value ? '自定义补充已保存在本机' : '已保存：仅使用系统默认提示词') : '保存失败，请检查浏览器存储';
+  if (saved) showToast(value ? 'Agent 补充提示词已保存在本机。' : '已保存：Agent 将仅使用系统默认提示词。');
+  else showToast('Agent 提示词保存失败。', 'error');
+}
+
+function resetAgentSystemPrompt() {
+  $('#agentSystemPromptInput').value = '';
+  promptAgentStore.systemPrompt = '';
+  const saved = persistPromptAgentStore();
+  $('#agentSystemPromptSaveStatus').textContent = saved ? '已清空补充；系统默认提示词仍然生效' : '保存失败，请检查浏览器存储';
+  if (saved) showToast('已清空自定义补充，系统默认提示词继续生效。');
+  else showToast('Agent 提示词保存失败。', 'error');
 }
 
 function renderPromptAgentChat(projectId = activeProjectId) {
   const saved = promptAgentProjectData(projectId);
-  $('#promptAgentChat').innerHTML = saved.messages.length
-    ? saved.messages.map((message) => `<article class="agent-chat-message is-${message.role}${message.isError ? ' is-error' : ''}"><span>${message.role === 'user' ? '我' : 'Agent'}</span><div>${escapeHtml(message.content)}</div></article>`).join('')
-    : `<div class="agent-chat-welcome"><strong>你好，我会把自然语言需求整理成可编辑的画布工作流。</strong><p>告诉我需要哪些课件场景或透明素材、每种生成几张，以及是否需要把参考素材合成到同一画面。我会先整理方案，再等你确认。</p><small>当前项目：${escapeHtml(state.project || '未命名项目')}</small></div>`;
+  const attachmentsMarkup = (message) => (message.attachments || []).length
+    ? `<div class="agent-message-attachments">${message.attachments.map((attachment) => `<span>${attachment.kind === 'image' ? icon('image') : icon('text')}${escapeHtml(attachment.name || '附件')}</span>`).join('')}</div>`
+    : '';
+  const messagesMarkup = saved.messages.length
+    ? saved.messages.map((message) => `<article class="agent-chat-message is-${message.role}${message.isError ? ' is-error' : ''}"><span>${message.role === 'user' ? '我' : '纸间Agent助手'}</span><div>${escapeHtml(message.content)}${attachmentsMarkup(message)}</div></article>`).join('')
+    : `<div class="agent-chat-welcome"><strong>你好，我是纸间Agent助手。</strong><p>你可以问我当前画布、素材和生成进度，也可以直接用自然语言让我创建、修改、连接、整理节点或生图。我会先理解当前项目状态；含糊的指令会先向你确认。</p><small>当前项目：${escapeHtml(state.project || '未命名项目')}</small></div>`;
   const log = $('#promptAgentChat');
+  log.innerHTML = `${messagesMarkup}
+    <section class="agent-proposal-section" id="promptAgentProposalSection" hidden>
+      <div class="agent-drafts-heading"><div><strong>待确认方案</strong><span id="promptAgentDraftCount"></span></div></div>
+      <div class="agent-proposal-list" id="promptAgentDraftList"></div>
+      <button class="primary-button" type="button" id="addPromptDraftsButton" disabled hidden>确认并创建节点</button>
+    </section>`;
   log.scrollTop = log.scrollHeight;
 }
 
 function renderPromptAgentDrafts(projectId = activeProjectId) {
   const proposal = promptAgentProjectData(projectId).proposal;
-  $('#promptAgentProposalSection').hidden = !proposal.length;
-  $('#promptAgentDraftCount').textContent = proposal.length ? `${proposal.length} 项` : '';
+  if (!$('#promptAgentProposalSection')) renderPromptAgentChat(projectId);
+  const section = $('#promptAgentProposalSection');
+  const count = $('#promptAgentDraftCount');
+  const list = $('#promptAgentDraftList');
+  const button = $('#addPromptDraftsButton');
+  section.hidden = !proposal.length;
+  count.textContent = proposal.length ? `${proposal.length} 项` : '';
   const validProposal = proposal.length > 0 && proposal.every((item) => item.title.trim() && item.prompt.trim());
-  $('#addPromptDraftsButton').hidden = !proposal.length;
-  $('#addPromptDraftsButton').disabled = !validProposal || promptAgentRequestPending;
-  $('#promptAgentDraftList').innerHTML = proposal.map((item, index) => `
+  button.hidden = !proposal.length;
+  button.disabled = !validProposal || promptAgentRequestPending;
+  list.innerHTML = proposal.map((item, index) => `
     <article class="agent-proposal-card">
       <div class="agent-proposal-heading"><span>内容 ${index + 1}</span><input class="text-input" data-agent-item-id="${escapeHtml(item.id)}" data-agent-item-field="title" maxlength="60" value="${escapeHtml(item.title)}" aria-label="内容 ${index + 1} 名称" /><button class="icon-button tiny agent-proposal-delete" type="button" data-remove-agent-item="${escapeHtml(item.id)}" aria-label="删除内容 ${index + 1}" title="删除此项">${icon('trash')}</button></div>
       <textarea class="text-area agent-proposal-prompt" data-agent-item-id="${escapeHtml(item.id)}" data-agent-item-field="prompt" aria-label="内容 ${index + 1} 提示词">${escapeHtml(item.prompt)}</textarea>
@@ -1056,14 +1578,70 @@ function renderPromptAgentDrafts(projectId = activeProjectId) {
         <label class="agent-compose-toggle" title="启用后，生成提示词会要求把输入素材合成到同一画面"><input type="checkbox" data-agent-item-id="${escapeHtml(item.id)}" data-agent-item-field="compose" aria-label="是否合成" ${item.compose ? 'checked' : ''} /><span>是否合成</span></label>
       </div>
     </article>`).join('');
+  if (proposal.length) {
+    const log = $('#promptAgentChat');
+    log.scrollTop = log.scrollHeight;
+  }
 }
 
-function buildPromptAgentInput(projectState, saved) {
+function buildPromptAgentInput(projectState, saved, projectId = activeProjectId) {
+  const selectedIds = Array.isArray(projectState.selectedIds) ? projectState.selectedIds : [projectState.selectedId].filter(Boolean);
+  const selectedNodes = selectedIds.map((id) => projectState.nodes.find((node) => node.id === id)).filter(Boolean);
+  const recentNodes = (projectState.nodes || []).slice(-70);
+  const seenNodeIds = new Set(selectedNodes.map((node) => node.id));
+  const canvasNodes = [...selectedNodes, ...recentNodes.filter((node) => !seenNodeIds.has(node.id))].slice(0, 90);
+  const nodeSummaries = canvasNodes.map((node) => ({
+    id: String(node.id),
+    type: String(node.type || 'unknown'),
+    title: String(node.title || '未命名节点'),
+    ...(node.type === 'prompt' ? {
+      prompt: String(node.prompt || '').slice(0, 1200),
+      generationCount: normalizeGenerationCount(node.generationCount),
+      composeMode: Boolean(node.composeMode),
+      outputMode: String(node.outputMode || projectState.outputMode || '场景插画'),
+    } : {}),
+    ...(node.type === 'reference' ? { role: String(node.role || '参考图') } : {}),
+    ...(node.type === 'output' ? {
+      role: String(node.role || '生成结果'),
+      status: String(node.status || '待审核'),
+      sourcePromptId: String(node.sourcePromptId || ''),
+    } : {}),
+    x: Math.round(Number(node.x) || 0),
+    y: Math.round(Number(node.y) || 0),
+  }));
+  const typeCounts = (projectState.nodes || []).reduce((counts, node) => {
+    const type = String(node.type || 'unknown');
+    counts[type] = (counts[type] || 0) + 1;
+    return counts;
+  }, {});
+  const canvasState = {
+    nodeCount: (projectState.nodes || []).length,
+    nodeTypeCounts: typeCounts,
+    nodes: nodeSummaries,
+    omittedNodeCount: Math.max(0, (projectState.nodes || []).length - nodeSummaries.length),
+    selectedNodeIds: selectedIds,
+    connections: (projectState.edges || []).slice(0, 160).map(([sourceId, targetId]) => ({ sourceId, targetId })),
+    groups: (projectState.groups || []).slice(0, 40).map((group) => ({ id: String(group.id || ''), name: String(group.name || ''), nodeIds: group.nodeIds.slice(0, 40) })),
+    generation: {
+      historyCount: (projectState.generations || []).length,
+      pendingCount: getPendingGenerationCount(projectId),
+      progress: getGenerationProgress(projectId),
+      recent: (projectState.generations || []).slice(0, 8).map((item) => ({
+        title: String(item.title || '生成素材'),
+        status: String(item.status || ''),
+        sourcePromptId: String(item.sourcePromptId || ''),
+        time: String(item.time || ''),
+      })),
+    },
+    imageModel: String(sharedModelConfig.model || ''),
+  };
   const references = projectState.nodes
     .filter((node) => node.type === 'reference' || (node.type === 'output' && node.status === '已通过'))
     .slice(0, 30)
     .map((node) => ({ title: String(node.title || '未命名素材'), role: String(node.role || (node.type === 'output' ? '已通过的生成素材' : '参考图')) }));
-  if (projectState.styleReference?.title) references.unshift({ title: String(projectState.styleReference.title), role: '项目生图风格参考图（仅传递名称，不会发送图片内容）' });
+  projectStyleReferences(projectState).forEach((reference, index) => {
+    if (reference.title) references.unshift({ title: String(reference.title), role: `项目生图风格参考图 ${index + 1}（仅传递名称，不会发送图片内容）` });
+  });
   const existingPrompts = projectState.nodes
     .filter((node) => node.type === 'prompt' && String(node.prompt || '').trim())
     .slice(-16)
@@ -1077,8 +1655,174 @@ function buildPromptAgentInput(projectState, saved) {
     outputMode: String(projectState.outputMode || '场景插画'),
     references,
     existingPrompts,
+    canvasState,
     currentProposal: saved.proposal.map(({ title, prompt, outputType, quantity, compose }) => ({ title, prompt, outputType, quantity, compose })),
+    systemPrompt: promptAgentStore.systemPrompt || '',
   };
+}
+
+function executePromptAgentActions(projectId, actions) {
+  const projectState = projectRecords.find((project) => project.id === projectId)?.state;
+  if (!projectState) return { summary: '找不到发起指令时所在的项目，未执行画布操作。', generatedNodeIds: [] };
+  const summaries = [];
+  const generatedNodeIds = [];
+  let changed = false;
+  let fitRequested = false;
+
+  for (const action of actions) {
+    if (action.type === 'create_nodes') {
+      const created = createPromptAgentNodes(projectState, projectId, action.items);
+      if (created.length) {
+        changed = true;
+        summaries.push(`已直接创建 ${created.length} 个描述节点`);
+        action.items.forEach((item, index) => { if (item.generate && created[index]) generatedNodeIds.push(created[index].id); });
+      }
+      continue;
+    }
+
+    if (action.type === 'update_node') {
+      const node = projectState.nodes.find((item) => item.id === action.nodeId);
+      if (!node) continue;
+      const update = action.update || {};
+      let updated = false;
+      if (typeof update.title === 'string' && update.title.trim()) { node.title = update.title.trim().slice(0, 60); updated = true; }
+      if (node.type === 'prompt') {
+        if (typeof update.prompt === 'string') { node.prompt = update.prompt.slice(0, 12000); updated = true; }
+        if (Number.isInteger(update.generationCount)) { node.generationCount = normalizeGenerationCount(update.generationCount); updated = true; }
+        if (typeof update.compose === 'boolean') { node.composeMode = update.compose; updated = true; }
+        if (['场景插画', '单体素材', '透明背景 PNG', '分解素材组'].includes(update.outputMode)) { node.outputMode = update.outputMode; updated = true; }
+      }
+      if (updated) { changed = true; summaries.push(`已更新「${node.title}」`); }
+      continue;
+    }
+
+    if (action.type === 'delete_nodes') {
+      const removing = new Set(action.nodeIds.filter((id) => projectState.nodes.some((node) => node.id === id)));
+      if (!removing.size) continue;
+      projectState.nodes = projectState.nodes.filter((node) => !removing.has(node.id));
+      projectState.edges = projectState.edges.filter(([from, to]) => !removing.has(from) && !removing.has(to));
+      projectState.groups = projectState.groups.map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => !removing.has(id)) })).filter((group) => group.nodeIds.length > 1);
+      projectState.selectedIds = (projectState.selectedIds || []).filter((id) => !removing.has(id));
+      if (!projectState.selectedIds.length) {
+        const fallback = projectState.nodes.find((node) => node.type === 'prompt') || projectState.nodes[0];
+        projectState.selectedIds = fallback ? [fallback.id] : [];
+      }
+      projectState.selectedId = projectState.selectedIds[0] || '';
+      changed = true;
+      summaries.push(`已删除 ${removing.size} 个明确指定的节点`);
+      continue;
+    }
+
+    if (action.type === 'connect_nodes') {
+      const source = projectState.nodes.find((node) => node.id === action.sourceId);
+      const target = projectState.nodes.find((node) => node.id === action.targetId);
+      const valid = source && target && (
+        (['reference', 'output'].includes(source.type) && target.type === 'prompt')
+        || (source.type === 'prompt' && target.type === 'output')
+      );
+      if (!valid || projectState.edges.some(([from, to]) => from === source.id && to === target.id)) continue;
+      projectState.edges.push([source.id, target.id]);
+      changed = true;
+      summaries.push(`已连接「${source.title}」和「${target.title}」`);
+      continue;
+    }
+
+    if (action.type === 'move_nodes') {
+      let moved = 0;
+      action.positions.forEach(({ nodeId, x, y }) => {
+        const node = projectState.nodes.find((item) => item.id === nodeId);
+        if (!node) return;
+        node.x = Math.max(-10000, Math.min(10000, x));
+        node.y = Math.max(-10000, Math.min(10000, y));
+        moved += 1;
+      });
+      if (moved) { changed = true; summaries.push(`已移动 ${moved} 个节点`); }
+      continue;
+    }
+
+    if (action.type === 'select_nodes') {
+      const selected = new Set(action.nodeIds.filter((id) => projectState.nodes.some((node) => node.id === id)));
+      let expanded = true;
+      while (expanded) {
+        expanded = false;
+        projectState.groups.forEach((group) => {
+          if (group.nodeIds.some((id) => selected.has(id))) group.nodeIds.forEach((id) => {
+            if (!selected.has(id)) { selected.add(id); expanded = true; }
+          });
+        });
+      }
+      if (selected.size) {
+        projectState.selectedIds = [...selected];
+        projectState.selectedId = projectState.selectedIds.at(-1);
+        changed = true;
+        summaries.push(`已选中 ${selected.size} 个节点`);
+      }
+      continue;
+    }
+
+    if (action.type === 'group_nodes') {
+      const selected = new Set(action.nodeIds.filter((id) => projectState.nodes.some((node) => node.id === id)));
+      if (selected.size < 2) continue;
+      const related = projectState.groups.filter((group) => group.nodeIds.some((id) => selected.has(id)));
+      const members = [...new Set([...selected, ...related.flatMap((group) => group.nodeIds)])];
+      projectState.groups = projectState.groups.filter((group) => !related.includes(group));
+      projectState.groups.push({ id: makeId('group'), name: `节点组 ${projectState.groups.length + 1}`, nodeIds: members });
+      projectState.selectedIds = members;
+      projectState.selectedId = members[0];
+      changed = true;
+      summaries.push(`已将 ${members.length} 个节点分组`);
+      continue;
+    }
+
+    if (action.type === 'ungroup_nodes') {
+      const nodeIds = new Set((action.nodeIds.length ? action.nodeIds : projectState.selectedIds || []));
+      const remainingGroups = projectState.groups.filter((group) => !group.nodeIds.some((id) => nodeIds.has(id)));
+      if (remainingGroups.length !== projectState.groups.length) {
+        projectState.groups = remainingGroups;
+        changed = true;
+        summaries.push('已取消所选节点的分组');
+      }
+      continue;
+    }
+
+    if (action.type === 'duplicate_nodes') {
+      const originals = projectState.nodes.filter((node) => action.nodeIds.includes(node.id));
+      if (!originals.length) continue;
+      const idMap = new Map(originals.map((node) => [node.id, makeId(node.type)]));
+      const copies = originals.map((node) => ({ ...structuredClone(node), id: idMap.get(node.id), x: node.x + 28, y: node.y + 28, title: `${node.title} 副本` }));
+      projectState.edges.push(...projectState.edges.filter(([from, to]) => idMap.has(from) && idMap.has(to)).map(([from, to]) => [idMap.get(from), idMap.get(to)]));
+      projectState.groups.filter((group) => group.nodeIds.some((id) => idMap.has(id))).forEach((group) => projectState.groups.push({ id: makeId('group'), name: `${group.name || '节点组'} 副本`, nodeIds: group.nodeIds.filter((id) => idMap.has(id)).map((id) => idMap.get(id)) }));
+      projectState.nodes.push(...copies);
+      projectState.selectedIds = copies.map((node) => node.id);
+      projectState.selectedId = copies[0].id;
+      changed = true;
+      summaries.push(`已复制 ${copies.length} 个节点`);
+      continue;
+    }
+
+    if (action.type === 'generate_images') {
+      action.nodeIds.forEach((id) => {
+        const node = projectState.nodes.find((item) => item.id === id && item.type === 'prompt');
+        if (node?.prompt?.trim() && !getPendingGenerationCount(projectId, id)) generatedNodeIds.push(id);
+      });
+      continue;
+    }
+
+    if (action.type === 'fit_canvas') fitRequested = true;
+  }
+
+  if (changed) {
+    if (projectId === activeProjectId) renderAll();
+    else persist();
+  }
+  if (fitRequested && projectId === activeProjectId) fitCanvas();
+  const uniqueGeneratedIds = [...new Set(generatedNodeIds)];
+  if (uniqueGeneratedIds.length) {
+    uniqueGeneratedIds.forEach((id) => { void runGeneration(id, null, projectId); });
+    const imageCount = uniqueGeneratedIds.reduce((sum, id) => sum + normalizeGenerationCount(projectState.nodes.find((node) => node.id === id)?.generationCount), 0);
+    summaries.push(`已启动 ${imageCount} 张图片生成任务`);
+  }
+  return { summary: summaries.join('；'), generatedNodeIds: uniqueGeneratedIds };
 }
 
 async function sendPromptAgentMessage() {
@@ -1089,47 +1833,97 @@ async function sendPromptAgentMessage() {
   const projectState = projectRecords.find((project) => project.id === projectId)?.state;
   const saved = promptAgentProjectData(projectId);
   const messageText = $('#promptAgentInput').value.trim();
+  const outgoingAttachments = promptAgentAttachments.slice();
   const config = promptAgentStore.config;
   const configError = promptAgentConfigError(config);
-  if (!messageText) { status.textContent = '先描述你想制作的课件素材。'; $('#promptAgentInput').focus(); return; }
-  if (configError) { status.textContent = '请先在侧栏配置大语言模型接口。'; return; }
+  if (!messageText && !outgoingAttachments.length) { status.textContent = '先描述你想制作的课件素材，或添加图片和文档。'; $('#promptAgentInput').focus(); return; }
+  if (configError) { status.textContent = '请先到全局设置配置大语言模型接口。'; return; }
   if (!projectState) { status.textContent = '当前项目无法读取，请重新打开提示词 Agent。'; return; }
 
-  saved.messages.push({ role: 'user', content: messageText, isError: false });
+  const userMessage = {
+    role: 'user',
+    content: messageText || '请结合我添加的附件和当前项目上下文理解我的需求。',
+    isError: false,
+    attachments: outgoingAttachments.map(attachmentStorageRecord),
+  };
+  saved.messages.push(userMessage);
+  saved.composerText = '';
+  saved.composerAttachments = [];
   $('#promptAgentInput').value = '';
+  promptAgentComposerEditVersion += 1;
+  revokePromptAgentAttachmentPreviews(outgoingAttachments);
+  promptAgentAttachments = [];
+  renderPromptAgentAttachments();
+  savePromptAgentComposer(projectId);
   persistPromptAgentStore();
   renderPromptAgentChat(projectId);
   promptAgentRequestPending = true;
   button.disabled = true;
   button.innerHTML = '<span class="generation-spinner"></span><span>整理中</span>';
-  status.textContent = '正在根据对话整理工作流方案…';
+  status.textContent = '正在理解你的消息和当前画布…';
   updatePromptAgentWidgetStatus();
   renderPromptAgentDrafts(projectId);
   try {
-    const input = buildPromptAgentInput(projectState, saved);
-    const conversation = saved.messages.filter((message) => !message.isError).map(({ role, content }) => ({ role, content }));
+    const input = buildPromptAgentInput(projectState, saved, projectId);
+    const recentMessages = saved.messages.filter((message) => !message.isError).slice(-24);
+    const limits = { imageBytes: 0, maxImageBytes: 48 * 1024 * 1024, documentChars: 180000 };
+    const conversation = [];
+    for (const message of [...recentMessages].reverse()) {
+      conversation.unshift(await resolveAgentMessageForRequest(message, limits));
+    }
     const result = await window.PromptAgentAdapter.replyToConversation(input, conversation, config);
+    if (deletedProjectIds.has(projectId) || !projectRecords.some((project) => project.id === projectId)) return;
     const projectAgentData = promptAgentProjectData(projectId);
-    projectAgentData.messages.push({ role: 'assistant', content: result.reply, isError: false });
-    projectAgentData.proposal = result.needsMoreInfo ? [] : result.items.map((item) => ({ id: makeId('agent-item'), ...item }));
+    const needsClarification = result.needsMoreInfo || result.intent === 'clarify';
+    const requiresReview = result.intent === 'proposal' || result.requiresConfirmation;
+    let executionSummary = '';
+
+    if (requiresReview && result.items.length) {
+      projectAgentData.proposal = result.items.map((item) => ({ id: makeId('agent-item'), ...item }));
+      projectAgentData.proposalRead = activeProjectId === projectId && !$('#promptAgentPanel').hidden;
+    } else if (!needsClarification && !requiresReview && result.actions.length) {
+      const execution = executePromptAgentActions(projectId, result.actions);
+      executionSummary = execution.summary;
+      if (result.actions.some((action) => action.type === 'create_nodes')) projectAgentData.proposal = [];
+    } else if (!needsClarification && !requiresReview && result.items.length) {
+      const created = createPromptAgentNodes(projectState, projectId, result.items);
+      if (created.length) {
+        projectAgentData.proposal = [];
+        executionSummary = `已直接在画布创建 ${created.length} 个描述节点`;
+        const generateIds = created.filter((node, index) => result.items[index]?.generate).map((node) => node.id);
+        if (generateIds.length) {
+          generateIds.forEach((id) => { void runGeneration(id, null, projectId); });
+          const imageCount = generateIds.reduce((sum, id) => sum + normalizeGenerationCount(projectState.nodes.find((node) => node.id === id)?.generationCount), 0);
+          executionSummary += `，并启动 ${imageCount} 张图片生成任务`;
+        }
+      }
+    }
+
+    const assistantContent = [result.reply, executionSummary].filter(Boolean).join('\n\n');
+    projectAgentData.messages.push({ id: makeId('agent-message'), role: 'assistant', content: assistantContent, isError: false });
     const stored = persistPromptAgentStore();
     if (activeProjectId === projectId) {
       renderPromptAgentChat(projectId);
       renderPromptAgentDrafts(projectId);
-      status.textContent = result.needsMoreInfo ? '补充信息后可以继续对话。' : `已整理 ${result.items.length} 项，请检查方案或继续修改。`;
+      status.textContent = needsClarification
+        ? '补充相关信息后，我会继续处理。'
+        : requiresReview
+          ? `已整理 ${result.items.length} 项待确认方案。`
+          : executionSummary || '已回复。你可以继续问画布状态，或直接用自然语言下达操作。';
     }
     updatePromptAgentWidgetStatus();
     if (!stored) showToast('Agent 回复已显示，但浏览器没有保存对话记录。');
   } catch (error) {
+    if (deletedProjectIds.has(projectId)) return;
     const projectAgentData = promptAgentProjectData(projectId);
-    projectAgentData.messages.push({ role: 'assistant', content: `请求失败：${error?.message || error}`, isError: true });
+    projectAgentData.messages.push({ id: makeId('agent-message'), role: 'assistant', content: `请求失败：${error?.message || error}`, isError: true });
     persistPromptAgentStore();
     if (activeProjectId === projectId) renderPromptAgentChat(projectId);
     if (activeProjectId === projectId) status.textContent = '请求失败，请检查接口配置后重试。';
   } finally {
     promptAgentRequestPending = false;
     button.disabled = false;
-    button.innerHTML = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m0 0L5 9m5-5 5 5"/></svg><span>发送</span>';
+    button.innerHTML = '<span>发送</span><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13m0 0-5-5m5 5-5 5"/></svg>';
     if (activeProjectId === projectId) renderPromptAgentDrafts(projectId);
     updatePromptAgentWidgetStatus();
   }
@@ -1162,17 +1956,16 @@ function removePromptAgentProposal(itemId) {
     : '方案已清空；可以继续对话重新整理。';
 }
 
-function addPromptAgentDraftsToCanvas() {
-  const saved = promptAgentProjectData();
-  const proposal = saved.proposal.filter((item) => item.title.trim() && item.prompt.trim());
-  if (!proposal.length) { showToast('请先保留至少一项完整的工作流内容。'); return; }
+function createPromptAgentNodes(projectState, projectId, items) {
+  const entries = items.filter((item) => String(item.title || '').trim() && String(item.prompt || '').trim());
+  if (!entries.length) return [];
   const viewportRect = canvasViewport.getBoundingClientRect();
-  const columns = proposal.length > 1 ? 2 : 1;
-  const rows = Math.ceil(proposal.length / columns);
+  const columns = entries.length > 1 ? 2 : 1;
+  const rows = Math.ceil(entries.length / columns);
   const areaWidth = (columns - 1) * 340 + 310;
   const areaHeight = (rows - 1) * 228 + 220;
-  const origin = findOpenWorkflowPosition(areaWidth, areaHeight);
-  const addedIds = proposal.map((item, index) => {
+  const origin = findOpenWorkflowPosition(areaWidth, areaHeight, projectState, projectId);
+  const nodes = entries.map((item, index) => {
     const node = {
       id: makeId('prompt'),
       type: 'prompt',
@@ -1184,28 +1977,42 @@ function addPromptAgentDraftsToCanvas() {
       x: origin.x + (index % columns) * 340,
       y: origin.y + Math.floor(index / columns) * 228,
     };
-    state.nodes.push(node);
-    return node.id;
+    projectState.nodes.push(node);
+    return node;
   });
-  state.selectedIds = addedIds;
-  state.selectedId = addedIds.at(-1);
-  saved.proposal = [];
-  persistPromptAgentStore();
-  renderAll();
-  const focusX = origin.x + areaWidth / 2;
-  const focusY = origin.y + areaHeight / 2;
-  const fitZoom = Math.min(1, (viewportRect.width - 60) / areaWidth, (viewportRect.height - 100) / areaHeight);
-  zoom = Math.max(.1, Math.min(zoom, fitZoom));
-  panX = canvasViewport.clientWidth / 2 - focusX * zoom;
-  panY = canvasViewport.clientHeight / 2 - focusY * zoom;
-  applyCamera();
-  queueCameraPersist();
-  renderPromptAgentDrafts();
-  closePromptAgentWidget();
-  showToast(`${addedIds.length} 个工作流描述节点已创建；未连接参考图，也未开始生图。`);
+  if (projectId === activeProjectId) {
+    const addedIds = nodes.map((node) => node.id);
+    state.selectedIds = addedIds;
+    state.selectedId = addedIds.at(-1);
+    renderAll();
+    const focusX = origin.x + areaWidth / 2;
+    const focusY = origin.y + areaHeight / 2;
+    const fitZoom = Math.min(1, (viewportRect.width - 60) / areaWidth, (viewportRect.height - 100) / areaHeight);
+    zoom = Math.max(.1, Math.min(zoom, fitZoom));
+    panX = canvasViewport.clientWidth / 2 - focusX * zoom;
+    panY = canvasViewport.clientHeight / 2 - focusY * zoom;
+    applyCamera();
+    queueCameraPersist();
+  } else {
+    persist();
+  }
+  return nodes;
 }
 
-function findOpenWorkflowPosition(areaWidth, areaHeight) {
+function addPromptAgentDraftsToCanvas() {
+  const projectId = activeProjectId;
+  const saved = promptAgentProjectData(projectId);
+  const proposal = saved.proposal.filter((item) => item.title.trim() && item.prompt.trim());
+  if (!proposal.length) { showToast('请先保留至少一项完整的工作流内容。'); return; }
+  saved.proposal = [];
+  persistPromptAgentStore();
+  const added = createPromptAgentNodes(state, projectId, proposal);
+  renderPromptAgentDrafts(projectId);
+  closePromptAgentWidget();
+  showToast(`${added.length} 个工作流描述节点已创建；未连接参考图，也未开始生图。`);
+}
+
+function findOpenWorkflowPosition(areaWidth, areaHeight, projectState = state, projectId = activeProjectId) {
   const nodeBounds = {
     reference: { width: 324, height: 260 },
     prompt: { width: 310, height: 220 },
@@ -1213,8 +2020,15 @@ function findOpenWorkflowPosition(areaWidth, areaHeight) {
     compose: { width: 280, height: 230 },
   };
   const rect = canvasViewport.getBoundingClientRect();
-  const center = canvasPointFromClient(rect.left + rect.width / 2, rect.top + rect.height / 2);
-  const overlaps = (x, y) => state.nodes.some((node) => {
+  const center = projectId === activeProjectId
+    ? canvasPointFromClient(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    : projectState.nodes.length
+      ? {
+        x: projectState.nodes.reduce((sum, node) => sum + (Number(node.x) || 0), 0) / projectState.nodes.length,
+        y: projectState.nodes.reduce((sum, node) => sum + (Number(node.y) || 0), 0) / projectState.nodes.length,
+      }
+      : { x: 0, y: 0 };
+  const overlaps = (x, y) => projectState.nodes.some((node) => {
     const size = nodeBounds[node.type] || nodeBounds.prompt;
     return x < node.x + size.width + 30 && x + areaWidth + 30 > node.x
       && y < node.y + size.height + 30 && y + areaHeight + 30 > node.y;
@@ -1234,7 +2048,7 @@ function findOpenWorkflowPosition(areaWidth, areaHeight) {
       if (!overlaps(x, y)) return { x, y };
     }
   }
-  const rightEdge = state.nodes.reduce((edge, node) => Math.max(edge, (Number(node.x) || 0) + (nodeBounds[node.type]?.width || 310)), -Infinity);
+  const rightEdge = projectState.nodes.reduce((edge, node) => Math.max(edge, (Number(node.x) || 0) + (nodeBounds[node.type]?.width || 310)), -Infinity);
   return { x: Number.isFinite(rightEdge) ? rightEdge + 72 : center.x - areaWidth / 2, y: center.y - areaHeight / 2 };
 }
 
@@ -1259,13 +2073,15 @@ function renderProjectList() {
     : null;
   $('#projectList').innerHTML = projectRecords.map(({ id, state: projectState }) => {
     const name = projectState.project || '未命名项目';
+    const nameCharacters = Array.from(name);
+    const shortName = nameCharacters.length > 3 ? `${nameCharacters.slice(0, 2).join('')}...` : name;
     const current = id === activeProjectId;
     const pendingCount = getPendingGenerationCount(id);
     const generationProgress = getGenerationProgress(id);
     const progress = pendingCount
       ? `<span class="project-generation-indicator" aria-label="正在生成图片，进度 ${generationProgress.completed}/${generationProgress.total}" title="此项目正在生成图片，进度 ${generationProgress.completed}/${generationProgress.total}"><i></i>${generationProgress.completed}/${generationProgress.total}</span>`
       : '';
-    return `<div class="project-entry ${current ? 'is-current' : ''} ${pendingCount ? 'has-generation' : ''}"><button class="project-item" type="button" data-project-switch="${escapeHtml(id)}" aria-current="${current ? 'page' : 'false'}" title="切换到${escapeHtml(name)}"><span class="project-dot ${pendingCount ? 'is-generating' : ''}"></span><span class="project-name">${escapeHtml(name)}</span>${progress}</button><button class="project-settings-button" type="button" data-project-settings="${escapeHtml(id)}" aria-label="${escapeHtml(name)}项目设置" title="项目设置">···</button></div>`;
+    return `<div class="project-entry ${current ? 'is-current' : ''} ${pendingCount ? 'has-generation' : ''}"><button class="project-item" type="button" data-project-switch="${escapeHtml(id)}" aria-current="${current ? 'page' : 'false'}" title="切换到${escapeHtml(name)}"><span class="project-name">${escapeHtml(name)}</span><span class="project-short-name" aria-hidden="true">${escapeHtml(shortName)}</span>${progress}</button><button class="project-settings-button" type="button" data-project-settings="${escapeHtml(id)}" aria-label="${escapeHtml(name)}项目设置" title="项目设置">···</button></div>`;
   }).join('');
   if (focusTarget) {
     const replacement = [...$('#projectList').querySelectorAll(`[${focusTarget.attribute}]`)]
@@ -1277,8 +2093,18 @@ function renderProjectList() {
 function switchProject(projectId) {
   const next = projectRecords.find((project) => project.id === projectId);
   if (!next || projectId === activeProjectId) return;
+  savePromptAgentComposer(activeProjectId);
+  promptAgentComposerLoadToken += 1;
+  revokePromptAgentAttachmentPreviews();
+  promptAgentAttachments = [];
+  $('#promptAgentInput').value = '';
+  renderPromptAgentAttachments();
   persist();
   activeProjectId = projectId;
+  const nextAgentComposer = promptAgentProjectData(projectId);
+  $('#promptAgentInput').value = nextAgentComposer.composerText || '';
+  promptAgentAttachments = nextAgentComposer.composerAttachments.map((attachment) => ({ ...attachment, unavailable: attachment.kind === 'image' }));
+  renderPromptAgentAttachments();
   state = next.state;
   if (!Array.isArray(state.selectedIds)) state.selectedIds = [];
   if (!state.selectedIds.length) {
@@ -1298,6 +2124,7 @@ function switchProject(projectId) {
   renderAll();
   renderPromptAgentChat(projectId);
   renderPromptAgentDrafts(projectId);
+  void restorePromptAgentComposer(projectId);
   pendingGenerationCanvasRefresh.delete(projectId);
   requestAnimationFrame(() => cameraReady ? applyCamera() : fitCanvas());
 }
@@ -1305,8 +2132,9 @@ function switchProject(projectId) {
 function cleanupRetiredStyleReferenceUrls() {
   const activeUrls = new Set();
   for (const project of projectRecords) {
-    const src = project.state.styleReference?.src;
-    if (src) activeUrls.add(src);
+    for (const reference of projectStyleReferences(project.state)) {
+      if (reference.src) activeUrls.add(reference.src);
+    }
   }
   for (const batch of generationBatches.values()) {
     for (const reference of batch.references || []) {
@@ -1326,89 +2154,103 @@ function retireStyleReferenceUrl(url) {
   cleanupRetiredStyleReferenceUrls();
 }
 
-function renderStyleReferenceEditor(scope, reference) {
+function projectStyleReferences(projectState) {
+  return Array.isArray(projectState?.styleReferences)
+    ? projectState.styleReferences
+    : normalizeStyleReferences(null, projectState?.styleReference);
+}
+
+function renderStyleReferenceEditor(scope, references) {
   const zone = document.querySelector(`[data-style-reference-zone="${scope}"]`);
   if (!zone) return;
-  const hasImage = Boolean(reference?.src);
-  const empty = zone.querySelector('[data-style-reference-empty]');
-  const preview = zone.querySelector('[data-style-reference-preview]');
-  const image = zone.querySelector('[data-style-reference-image]');
-  const title = zone.querySelector('[data-style-reference-title]');
-  const remove = zone.querySelector(`[data-style-reference-remove="${scope}"]`);
-  empty.hidden = hasImage;
-  preview.hidden = !hasImage;
-  remove.hidden = !hasImage;
-  if (hasImage) {
+  const list = zone.querySelector(`[data-style-reference-list="${scope}"]`);
+  const count = zone.querySelector(`[data-style-reference-count="${scope}"]`);
+  const chooseButton = zone.querySelector(`[data-style-reference-choose="${scope}"]`);
+  const items = Array.isArray(references) ? references : [];
+  count.textContent = `${items.length} / 9`;
+  chooseButton.disabled = items.length >= 9;
+  list.innerHTML = items.length
+    ? items.map((reference) => {
+      const title = escapeHtml(reference.title || '生图风格参考图');
+      return `<article class="style-reference-card" data-style-reference-card="${escapeHtml(reference.id)}"><span class="style-reference-image-frame${reference.src ? ' is-loading' : ' is-offline'}"><img data-style-reference-image data-style-reference-id="${escapeHtml(reference.id)}" alt="${title}" hidden /><button class="style-reference-remove-button" type="button" data-style-reference-remove="${scope}" data-style-reference-id="${escapeHtml(reference.id)}" aria-label="移除${title}" title="移除这张图片">×</button></span><span class="style-reference-copy"><strong title="${title}">${title}</strong></span></article>`;
+    }).join('')
+    : '<div class="style-reference-empty"><span class="style-reference-mark" aria-hidden="true">＋</span><span class="style-reference-copy"><strong>尚未添加风格参考图</strong><small>可拖入多张图片，或聚焦后粘贴；最多 9 张</small></span></div>';
+
+  list.querySelectorAll('[data-style-reference-image]').forEach((image) => {
+    const reference = items.find((item) => item.id === image.dataset.styleReferenceId);
+    const frame = image.closest('.style-reference-image-frame');
+    if (!reference?.src) return;
+    image.onload = () => {
+      image.hidden = false;
+      frame.classList.remove('is-loading', 'is-offline');
+    };
+    image.onerror = () => {
+      image.hidden = true;
+      frame.classList.remove('is-loading');
+      frame.classList.add('is-offline');
+    };
     image.src = reference.src;
-    image.alt = reference.title || '项目生图风格参考图';
-    title.textContent = reference.title || '生图风格参考图';
-    title.title = title.textContent;
-  } else {
-    image.removeAttribute('src');
-    title.textContent = '';
-    title.removeAttribute('title');
-  }
+  });
 }
 
-function setStyleReferenceFile(file, scope) {
-  if (!file) return;
-  if (!file.type.startsWith('image/')) return showToast('请选择图片文件作为风格参考图。');
-  if (file.size > 20 * 1024 * 1024) return showToast('风格参考图不能超过 20 MB。');
-
-  let src;
-  try { src = URL.createObjectURL(file); }
-  catch { return showToast('无法读取这张风格参考图，请换一张图片重试。'); }
-  const reference = {
-    title: cleanImageTitle(file.name) || '生图风格参考图',
-    src,
-    assetKey: '',
-  };
-
-  if (scope === 'new') {
-    retireStyleReferenceUrl(newProjectStyleReferenceDraftUrl);
-    newProjectStyleReferenceDraft = reference;
-    newProjectStyleReferenceDraftUrl = src;
-    renderStyleReferenceEditor('new', reference);
-    return;
+function setStyleReferenceFiles(files, scope) {
+  const selected = Array.from(files || []);
+  if (!selected.length) return;
+  const drafts = scope === 'new' ? newProjectStyleReferenceDraft : editingStyleReferenceDraft;
+  let added = 0;
+  let rejected = 0;
+  for (const file of selected) {
+    if (drafts.length >= 9) break;
+    if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) { rejected += 1; continue; }
+    let src;
+    try { src = URL.createObjectURL(file); }
+    catch { rejected += 1; continue; }
+    drafts.push({
+      id: makeId('style-reference'),
+      title: cleanImageTitle(file.name) || '生图风格参考图',
+      src,
+      assetKey: '',
+      createdAt: new Date().toISOString(),
+    });
+    added += 1;
   }
-
-  if (scope === 'edit') {
-    retireStyleReferenceUrl(editingStyleReferenceDraftUrl);
-    editingStyleReferenceDraft = reference;
-    editingStyleReferenceDraftUrl = src;
-    editingStyleReferenceTouched = true;
-    renderStyleReferenceEditor('edit', reference);
-  }
+  if (scope === 'edit') editingStyleReferenceTouched = editingStyleReferenceTouched || added > 0;
+  renderStyleReferenceEditor(scope, drafts);
+  if (rejected) showToast(`${rejected} 张图片未添加；仅支持 20 MB 以内的图片。`);
+  if (selected.length > added + rejected && drafts.length >= 9) showToast('风格参考图最多添加 9 张。');
 }
 
-function removeStyleReference(scope) {
-  if (scope === 'new') {
-    retireStyleReferenceUrl(newProjectStyleReferenceDraftUrl);
-    newProjectStyleReferenceDraft = null;
-    newProjectStyleReferenceDraftUrl = '';
-    renderStyleReferenceEditor('new', null);
-    return;
-  }
-  if (scope === 'edit') {
-    retireStyleReferenceUrl(editingStyleReferenceDraftUrl);
-    editingStyleReferenceDraft = null;
-    editingStyleReferenceDraftUrl = '';
+function removeStyleReference(scope, referenceId) {
+  const drafts = scope === 'new' ? newProjectStyleReferenceDraft : editingStyleReferenceDraft;
+  const removed = drafts.find((reference) => reference.id === referenceId);
+  if (!removed) return;
+  retireStyleReferenceUrl(removed.src);
+  const next = drafts.filter((reference) => reference.id !== referenceId);
+  if (scope === 'new') newProjectStyleReferenceDraft = next;
+  else {
+    editingStyleReferenceDraft = next;
     editingStyleReferenceTouched = true;
-    renderStyleReferenceEditor('edit', null);
   }
+  renderStyleReferenceEditor(scope, next);
+}
+
+function retireUncommittedStyleReferences(drafts, committed = []) {
+  const committedSources = new Set(committed.map((reference) => reference.src).filter(Boolean));
+  drafts.forEach((reference) => {
+    if (!committedSources.has(reference.src)) retireStyleReferenceUrl(reference.src);
+  });
 }
 
 function resetNewProjectStyleReferenceDraft() {
-  retireStyleReferenceUrl(newProjectStyleReferenceDraftUrl);
-  newProjectStyleReferenceDraft = null;
-  newProjectStyleReferenceDraftUrl = '';
-  renderStyleReferenceEditor('new', null);
+  retireUncommittedStyleReferences(newProjectStyleReferenceDraft);
+  newProjectStyleReferenceDraft = [];
+  renderStyleReferenceEditor('new', newProjectStyleReferenceDraft);
 }
 
 function resetEditingStyleReferenceDraft() {
-  retireStyleReferenceUrl(editingStyleReferenceDraftUrl);
-  editingStyleReferenceDraft = state.styleReference || null;
-  editingStyleReferenceDraftUrl = '';
+  const committed = projectStyleReferences(state);
+  retireUncommittedStyleReferences(editingStyleReferenceDraft, committed);
+  editingStyleReferenceDraft = committed.slice();
   editingStyleReferenceTouched = false;
   renderStyleReferenceEditor('edit', editingStyleReferenceDraft);
 }
@@ -1419,7 +2261,8 @@ function createProject(settings) {
   projectState.project = settings.name.trim();
   projectState.projectBrief = settings.brief.trim();
   projectState.style = settings.style.trim() || DEFAULT_STYLE;
-  projectState.styleReference = settings.styleReference || null;
+  projectState.styleReferences = Array.isArray(settings.styleReferences) ? settings.styleReferences.slice(0, 9) : [];
+  projectState.styleReference = projectState.styleReferences[0] || null;
   projectState.consistencyRules = settings.consistencyRules.trim();
   projectState.aspectRatio = settings.aspectRatio;
   projectState.outputMode = settings.outputMode;
@@ -1443,14 +2286,127 @@ function openProjectSettings() {
   $('#projectNameInput').value = state.project || '';
   $('#projectBriefInput').value = state.projectBrief || '';
   $('#projectStyleInput').value = state.style || '';
-  editingStyleReferenceDraft = state.styleReference || null;
-  editingStyleReferenceDraftUrl = '';
+  editingStyleReferenceDraft = projectStyleReferences(state).slice();
   editingStyleReferenceTouched = false;
   renderStyleReferenceEditor('edit', editingStyleReferenceDraft);
   $('#projectConsistencyInput').value = state.consistencyRules || '';
   $('#projectAspectRatioInput').value = state.aspectRatio || '4:3';
   $('#projectOutputModeInput').value = state.outputMode || '场景插画';
+  syncEnhancedSelectLabels();
   $('#projectSettingsDialog').showModal();
+}
+
+function openDeleteProjectConfirmation() {
+  const project = projectRecords.find((item) => item.id === activeProjectId);
+  if (!project) return;
+
+  pendingProjectDeletionId = project.id;
+  $('#deleteProjectExpectedName').textContent = project.state.project || '未命名项目';
+  $('#deleteProjectNameConfirmation').value = '';
+  $('#deleteProjectNameConfirmation').setAttribute('aria-invalid', 'false');
+  $('#deleteProjectValidation').textContent = projectRecords.length <= 1
+    ? '至少保留一个项目，请先创建另一个项目。'
+    : '名称需完全一致。';
+  $('#deleteProjectValidation').classList.remove('is-valid');
+  $('#confirmDeleteProjectButton').disabled = true;
+  const dialog = $('#deleteProjectDialog');
+  if (!dialog.open) dialog.showModal();
+  requestAnimationFrame(() => $('#deleteProjectNameConfirmation').focus());
+}
+
+function updateDeleteProjectConfirmation() {
+  const project = projectRecords.find((item) => item.id === pendingProjectDeletionId);
+  const expectedName = project?.state.project || '';
+  const input = $('#deleteProjectNameConfirmation');
+  if (projectRecords.length <= 1) {
+    $('#confirmDeleteProjectButton').disabled = true;
+    input.setAttribute('aria-invalid', 'false');
+    $('#deleteProjectValidation').textContent = '至少保留一个项目，请先创建另一个项目。';
+    $('#deleteProjectValidation').classList.remove('is-valid');
+    return;
+  }
+  const matches = Boolean(project && projectRecords.length > 1 && input.value.trim() === expectedName);
+  $('#confirmDeleteProjectButton').disabled = !matches;
+  input.setAttribute('aria-invalid', String(Boolean(input.value.trim()) && !matches));
+  $('#deleteProjectValidation').textContent = matches ? '名称匹配，可以删除项目。' : '名称需完全一致。';
+  $('#deleteProjectValidation').classList.toggle('is-valid', matches);
+}
+
+async function confirmDeleteProject(event) {
+  event.preventDefault();
+  const projectId = pendingProjectDeletionId;
+  const project = projectRecords.find((item) => item.id === projectId);
+  const expectedName = project?.state.project || '';
+  if (!project || projectRecords.length <= 1) {
+    showToast('至少保留一个项目，当前项目无法删除。', 'error');
+    return;
+  }
+  if ($('#deleteProjectNameConfirmation').value.trim() !== expectedName) {
+    updateDeleteProjectConfirmation();
+    $('#deleteProjectNameConfirmation').focus();
+    return;
+  }
+
+  const deletingActiveProject = projectId === activeProjectId;
+  deletedProjectIds.add(projectId);
+  if (deletingActiveProject) {
+    window.clearTimeout(promptAgentComposerSaveTimer);
+    promptAgentComposerLoadToken += 1;
+    revokePromptAgentAttachmentPreviews();
+    promptAgentAttachments = [];
+    $('#promptAgentInput').value = '';
+    renderPromptAgentAttachments();
+  }
+
+  const deletedReferences = projectStyleReferences(project.state);
+  projectRecords = projectRecords.filter((item) => item.id !== projectId);
+  delete promptAgentStore.projects[projectId];
+  persistPromptAgentStore();
+  deletedReferences.forEach((reference) => retireStyleReferenceUrl(reference.src));
+
+  if (deletingActiveProject) {
+    const next = projectRecords[0];
+    activeProjectId = next.id;
+    state = next.state;
+    if (!Array.isArray(state.selectedIds)) state.selectedIds = [];
+    if (!state.selectedIds.length) {
+      const fallback = state.nodes.find((node) => node.id === state.selectedId) || state.nodes.find((node) => node.type === 'prompt') || state.nodes[0];
+      state.selectedIds = fallback ? [fallback.id] : [];
+      state.selectedId = fallback?.id || '';
+    }
+    selectedEdgeIndex = null;
+    isHistoryTab = false;
+    activeView = 'canvas';
+    templatesOpen = false;
+    zoom = state.canvasCamera?.zoom ?? 1;
+    panX = state.canvasCamera?.x ?? 0;
+    panY = state.canvasCamera?.y ?? 0;
+    cameraReady = Boolean(state.canvasCamera);
+
+    const nextAgentComposer = promptAgentProjectData(activeProjectId);
+    $('#promptAgentInput').value = nextAgentComposer.composerText || '';
+    promptAgentAttachments = nextAgentComposer.composerAttachments.map((attachment) => ({ ...attachment, unavailable: attachment.kind === 'image' }));
+    renderPromptAgentAttachments();
+  }
+
+  if ($('#deleteProjectDialog').open) $('#deleteProjectDialog').close();
+  if ($('#projectSettingsDialog').open) $('#projectSettingsDialog').close();
+  renderTemplates();
+  renderAll();
+  if (deletingActiveProject) {
+    renderPromptAgentChat(activeProjectId);
+    renderPromptAgentDrafts(activeProjectId);
+    void restorePromptAgentComposer(activeProjectId);
+    pendingGenerationCanvasRefresh.delete(activeProjectId);
+    requestAnimationFrame(() => cameraReady ? applyCamera() : fitCanvas());
+  }
+
+  try {
+    await flushPersistence();
+    showToast('项目「' + expectedName + '」已删除。');
+  } catch (error) {
+    showToast('项目已从工作区移除，但本机保存失败：' + (error.message || '请检查浏览器存储空间。'), 'error');
+  }
 }
 
 function updateModelStatus() {
@@ -1466,13 +2422,15 @@ function syncView() {
   $('#templatesPage').hidden = activeView !== 'templates';
   $('#templatesView').hidden = !templatesOpen || !canvasVisible;
   $('#inspector').hidden = !canvasVisible || templatesOpen;
-  const activeNav = templatesOpen ? 'templates' : activeView;
+  const activeNav = activeView;
   document.querySelectorAll('.nav-item').forEach((item) => item.classList.toggle('is-active', item.dataset.view === activeNav));
 }
 
 function setView(view) {
   activeView = view;
   templatesOpen = false;
+  if (view === 'library') renderLibrary();
+  if (view === 'templates') renderTemplates();
   syncView();
 }
 
@@ -1482,26 +2440,200 @@ function openTemplatePanel() {
   syncView();
 }
 
+function collectLibraryAssets() {
+  const assets = [];
+  let sequence = 0;
+  for (const { id: projectId, state: projectState } of projectRecords) {
+    const nodes = Array.isArray(projectState.nodes) ? projectState.nodes : [];
+    const outputs = nodes.filter((node) => node.type === 'output' && node.src);
+    for (const node of nodes) {
+      if (!['reference', 'output'].includes(node.type) || !node.src) continue;
+      assets.push({
+        ...node,
+        kind: 'node',
+        source: node.type === 'reference' ? 'source' : 'generated',
+        projectId,
+        projectName: projectState.project || '未命名项目',
+        createdAt: node.createdAt || '',
+        sequence: sequence++,
+      });
+    }
+    for (const item of projectState.generations || []) {
+      if (!item?.src) continue;
+      const linkedOutput = outputs.find((node) =>
+        (item.outputNodeId && item.outputNodeId === node.id)
+        || (item.id && item.id === node.generationId)
+        || (!item.outputNodeId && !node.generationId && item.title === node.title && item.src === node.src),
+      );
+      if (linkedOutput) continue;
+      assets.push({
+        ...item,
+        kind: 'generation',
+        type: 'output',
+        source: 'generated',
+        outputMode: item.outputMode || '',
+        projectId,
+        projectName: projectState.project || '未命名项目',
+        createdAt: item.createdAt || '',
+        sequence: sequence++,
+      });
+    }
+    for (const styleReference of projectStyleReferences(projectState)) {
+      if (!styleReference?.src) continue;
+      assets.push({
+        ...styleReference,
+        id: styleReference.id,
+        kind: 'style-reference',
+        type: 'reference',
+        source: 'source',
+        role: '风格参考图',
+        projectId,
+        projectName: projectState.project || '未命名项目',
+        createdAt: styleReference.createdAt || '',
+        sequence: sequence++,
+      });
+    }
+  }
+  return assets.sort((a, b) => libraryAssetTimestamp(b) - libraryAssetTimestamp(a) || a.sequence - b.sequence);
+}
+
+function libraryAssetTimestamp(asset) {
+  const value = asset.createdAt || asset.updatedAt || asset.time || '';
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? timestamp : 0;
+}
+
+function libraryAssetCategory(asset) {
+  const description = `${asset.outputMode || ''} ${asset.role || ''} ${asset.dimensions || ''} ${asset.type || ''}`.toLocaleLowerCase('zh-CN');
+  if (asset.kind === 'style-reference' || /风格/.test(description)) return 'style';
+  if (/透明|alpha/.test(description)) return 'transparent';
+  if (/分解|拆分|素材组/.test(description)) return 'group';
+  if (/单体|主体|png/.test(description)) return 'object';
+  if (/场景/.test(description) || asset.source === 'generated') return 'scene';
+  return 'other';
+}
+
+function libraryAssetCategoryLabel(asset) {
+  const labels = { scene: '场景', object: '单体素材', transparent: '透明 PNG', group: '分解素材组', style: '风格参考图', other: '参考素材' };
+  return labels[libraryAssetCategory(asset)] || '参考素材';
+}
+
+function libraryAssetReview(asset) {
+  if (asset.source === 'source') return 'none';
+  if (asset.status === '已通过') return 'approved';
+  if (['待修改', '未通过', 'rejected'].includes(asset.status)) return 'rejected';
+  return 'pending';
+}
+
+function libraryAssetReviewLabel(asset) {
+  return ({ approved: '已通过', rejected: '未通过', pending: '待审核', none: '无需审核' })[libraryAssetReview(asset)];
+}
+
 function renderLibrary() {
-  const assets = projectRecords.flatMap(({ id, state: projectState }) => projectState.nodes
-    .filter((node) => node.type === 'reference' || (node.type === 'output' && node.status === '已通过'))
-    .map((node) => ({ ...node, projectId: id, projectName: projectState.project || '未命名项目' })));
+  const assets = collectLibraryAssets();
   $('#assetCount').textContent = String(assets.length);
   const projectFilter = $('#libraryProjectFilter');
   const previousProject = activeLibraryProject;
   projectFilter.innerHTML = `<option value="all">全部项目</option>${projectRecords.map(({ id, state: projectState }) => `<option value="${escapeHtml(id)}">${escapeHtml(projectState.project || '未命名项目')}</option>`).join('')}`;
   if (previousProject !== 'all' && !projectRecords.some((project) => project.id === previousProject)) activeLibraryProject = 'all';
   projectFilter.value = activeLibraryProject;
-  const projectFiltered = assets.filter((asset) => activeLibraryProject === 'all' || asset.projectId === activeLibraryProject);
-  const filtered = projectFiltered.filter((asset) => activeFilter === '全部素材' || (activeFilter === '参考图' ? asset.type === 'reference' : asset.type === 'output'));
-  const query = $('.library-search input')?.value?.trim().toLowerCase();
-  const visible = query ? filtered.filter((asset) => `${asset.title} ${asset.role || ''} ${asset.projectName}`.toLowerCase().includes(query)) : filtered;
-  $('#libraryTotal').textContent = String(visible.length);
-  const grouped = projectRecords.map((project) => ({
-    ...project,
-    assets: visible.filter((asset) => asset.projectId === project.id),
-  })).filter((project) => project.assets.length);
-  $('#assetGrid').innerHTML = grouped.map(({ id, state: projectState, assets: projectAssets }) => `<section class="asset-project-group"><div class="asset-project-heading"><strong>${escapeHtml(projectState.project || '未命名项目')}</strong><span>${projectAssets.length} 项素材</span></div><div class="asset-project-grid">${projectAssets.map((asset) => `<article class="asset-card"><img class="asset-card-image" src="${asset.src}" alt="${escapeHtml(asset.title)}"/><div class="asset-card-body"><div class="asset-card-title"><span>${escapeHtml(asset.title)}</span><span class="node-tag">${asset.type === 'reference' ? '参考图' : '已通过'}</span></div><p>${escapeHtml(asset.role || asset.dimensions || '项目素材')}</p><div class="asset-card-actions"><button type="button" data-insert-asset="${escapeHtml(asset.id)}" data-project-id="${escapeHtml(id)}">放入画布</button><button type="button" data-copy-image="${escapeHtml(asset.id)}" data-project-id="${escapeHtml(id)}">复制图片</button></div></div></article>`).join('')}</div></section>`).join('') || '<div class="empty-history">没有符合条件的素材</div>';
+
+  const sourceFilter = $('#librarySourceFilter');
+  const typeFilter = $('#libraryTypeFilter');
+  const reviewFilter = $('#libraryReviewFilter');
+  const query = $('.library-search input')?.value?.trim().toLocaleLowerCase('zh-CN') || '';
+  const visible = assets.filter((asset) => {
+    if (activeLibraryProject !== 'all' && asset.projectId !== activeLibraryProject) return false;
+    if (sourceFilter.value !== 'all' && asset.source !== sourceFilter.value) return false;
+    if (typeFilter.value !== 'all' && libraryAssetCategory(asset) !== typeFilter.value) return false;
+    if (reviewFilter.value !== 'all' && libraryAssetReview(asset) !== reviewFilter.value) return false;
+    return !query || `${asset.title || ''} ${asset.role || ''} ${asset.projectName} ${asset.outputMode || ''}`.toLocaleLowerCase('zh-CN').includes(query);
+  });
+
+  $('#assetGrid').innerHTML = visible.map((asset) => {
+    const originLabel = asset.source === 'source' ? '源素材' : '生成素材';
+    const typeLabel = libraryAssetCategoryLabel(asset);
+    const reviewLabel = libraryAssetReviewLabel(asset);
+    const role = asset.role || asset.outputMode || asset.dimensions || (asset.type === 'output' ? '生成素材' : '参考素材');
+    return `<article class="asset-card"><img class="asset-card-image" src="${escapeHtml(asset.src)}" alt="${escapeHtml(asset.title || '课件素材')}" loading="lazy"/><div class="asset-card-body"><div class="asset-card-title"><span title="${escapeHtml(asset.title || '')}">${escapeHtml(asset.title || '未命名素材')}</span></div><div class="asset-badges"><span class="asset-badge">${originLabel}</span><span class="asset-badge">${typeLabel}</span><span class="asset-badge is-${libraryAssetReview(asset)}">${reviewLabel}</span></div><p title="${escapeHtml(asset.projectName)}">${escapeHtml(asset.projectName)} · ${escapeHtml(role)}</p><div class="asset-card-actions"><button type="button" data-insert-asset="${escapeHtml(asset.id)}" data-asset-kind="${asset.kind}" data-project-id="${escapeHtml(asset.projectId)}">放入画布</button><button type="button" data-copy-image="${escapeHtml(asset.id)}" data-asset-kind="${asset.kind}" data-project-id="${escapeHtml(asset.projectId)}">复制图片</button><button class="asset-delete-button" type="button" data-delete-asset="${escapeHtml(asset.id)}" data-asset-kind="${asset.kind}" data-project-id="${escapeHtml(asset.projectId)}" aria-label="删除${escapeHtml(asset.title || '素材')}" title="删除素材">${icon('trash')}</button></div></div></article>`;
+  }).join('') || '<div class="empty-history">没有符合条件的素材</div>';
+}
+
+function removeProjectNodes(projectState, nodeIds) {
+  const removing = new Set(nodeIds);
+  if (!removing.size) return;
+  projectState.nodes = projectState.nodes.filter((node) => !removing.has(node.id));
+  projectState.edges = (projectState.edges || []).filter(([from, to]) => !removing.has(from) && !removing.has(to));
+  projectState.groups = (projectState.groups || [])
+    .map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => !removing.has(id)) }))
+    .filter((group) => group.nodeIds.length > 1);
+  projectState.selectedIds = (projectState.selectedIds || []).filter((id) => !removing.has(id));
+  if (removing.has(projectState.selectedId)) projectState.selectedId = '';
+  if (!projectState.selectedIds.length) {
+    const fallback = projectState.nodes.find((node) => node.type === 'prompt') || projectState.nodes[0];
+    projectState.selectedIds = fallback ? [fallback.id] : [];
+    projectState.selectedId = fallback?.id || '';
+  } else if (!projectState.selectedIds.includes(projectState.selectedId)) {
+    projectState.selectedId = projectState.selectedIds[0];
+  }
+}
+
+function linkedOutputNode(projectState, generation) {
+  return projectState.nodes.find((node) => node.type === 'output' && (
+    (generation.outputNodeId && generation.outputNodeId === node.id)
+    || (generation.id && generation.id === node.generationId)
+    || (!generation.outputNodeId && !node.generationId && generation.title === node.title && generation.src === node.src)
+  ));
+}
+
+async function deleteLibraryAsset(projectId, kind, assetId) {
+  const project = projectRecords.find((item) => item.id === projectId);
+  if (!project) return;
+  const projectState = project.state;
+  const asset = collectLibraryAssets().find((item) => item.projectId === projectId && item.kind === kind && item.id === assetId);
+  if (!asset) return showToast('这项素材已经不存在。');
+  if (!window.confirm(`删除「${asset.title || '未命名素材'}」？删除后会从画布和本机素材库移除。`)) return;
+
+  if (kind === 'style-reference') {
+    projectState.styleReferences = projectStyleReferences(projectState).filter((reference) => reference.id !== assetId);
+    projectState.styleReference = projectState.styleReferences[0] || null;
+    const removedReference = asset;
+    retireStyleReferenceUrl(removedReference.src);
+  } else if (kind === 'generation') {
+    const generation = projectState.generations.find((item) => item.id === assetId);
+    if (generation) {
+      const output = linkedOutputNode(projectState, generation);
+      if (output) removeProjectNodes(projectState, [output.id]);
+      projectState.generations = projectState.generations.filter((item) => item.id !== generation.id);
+    }
+  } else {
+    const node = projectState.nodes.find((item) => item.id === assetId);
+    if (node) {
+      if (node.type === 'output') {
+        projectState.generations = projectState.generations.filter((item) =>
+          item.outputNodeId !== node.id
+          && item.id !== node.generationId
+          && !(!item.outputNodeId && !node.generationId && item.title === node.title && item.src === node.src),
+        );
+      }
+      removeProjectNodes(projectState, [node.id]);
+    }
+  }
+
+  if (projectId === activeProjectId) {
+    state = projectState;
+    renderAll();
+  } else {
+    renderProjectList();
+    renderLibrary();
+    persist();
+  }
+  try {
+    await flushPersistence();
+    showToast('素材已从画布、素材库和本机存储中删除。');
+  } catch (error) {
+    showToast(`素材已从工作区移除，但本机文件清理未完成：${error.message || '请检查浏览器存储。'}`, 'error');
+  }
 }
 
 function getDefaultTemplates() {
@@ -1536,38 +2668,38 @@ function templateCardMarkup(template, index, management = false) {
 
 function renderTemplates() {
   const drawer = $('#templateGrid');
-  if (drawer) drawer.innerHTML = state.templates.map((template, index) => templateCardMarkup(template, index)).join('') || '<div class="empty-history">还没有提示词模板</div>';
+  if (drawer) drawer.innerHTML = globalTemplates.map((template, index) => templateCardMarkup(template, index)).join('') || '<div class="empty-history">还没有提示词模板</div>';
 
   const categorySelect = $('#templateCategoryFilter');
   const pageGrid = $('#templatePageGrid');
   if (!categorySelect || !pageGrid) return;
   const previousCategory = activeTemplateCategory || categorySelect.value || 'all';
-  const categories = [...new Set(state.templates.map((template) => template.category || getDefaultTemplateCategory(template)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  const categories = [...new Set(globalTemplates.map((template) => template.category || getDefaultTemplateCategory(template)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   categorySelect.innerHTML = `<option value="all">全部分类</option>${categories.map((category) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join('')}`;
   activeTemplateCategory = categories.includes(previousCategory) ? previousCategory : 'all';
   categorySelect.value = activeTemplateCategory;
   const query = $('#templateSearchInput')?.value?.trim().toLocaleLowerCase('zh-CN') || '';
-  const filtered = state.templates.filter((template) => {
+  const filtered = globalTemplates.filter((template) => {
     const category = template.category || getDefaultTemplateCategory(template);
     if (activeTemplateCategory !== 'all' && category !== activeTemplateCategory) return false;
     return !query || `${template.name} ${template.detail || ''} ${category} ${template.text}`.toLocaleLowerCase('zh-CN').includes(query);
   });
   $('#templateTotal').textContent = `${filtered.length} 个模板`;
   pageGrid.innerHTML = filtered.map((template, index) => templateCardMarkup(template, index, true)).join('')
-    || `<div class="empty-history">${state.templates.length ? '没有符合条件的模板' : '还没有模板，点击“新建模板”沉淀第一条可复用提示词。'}</div>`;
+    || `<div class="empty-history">${globalTemplates.length ? '没有符合条件的模板' : '还没有模板，点击“新建模板”沉淀第一条可复用提示词。'}</div>`;
 }
 
 function deleteTemplate(templateId) {
-  const template = state.templates.find((item) => item.id === templateId);
+  const template = globalTemplates.find((item) => item.id === templateId);
   if (!template || !window.confirm(`删除「${template.name}」模板？`)) return;
-  state.templates = state.templates.filter((item) => item.id !== templateId);
+  globalTemplates = globalTemplates.filter((item) => item.id !== templateId);
   persist();
   renderTemplates();
   showToast(`已删除「${template.name}」模板。`);
 }
 
 function openTemplateEditor(templateId = '') {
-  const template = state.templates.find((item) => item.id === templateId);
+  const template = globalTemplates.find((item) => item.id === templateId);
   $('#templateEditorForm').reset();
   $('#templateIdInput').value = template?.id || '';
   $('#templateNameInput').value = template?.name || '';
@@ -1587,10 +2719,10 @@ function saveTemplateFromEditor(event) {
   const detail = $('#templateDetailInput').value.trim();
   const text = $('#templateTextInput').value.trim();
   if (!name || !text) return;
-  const existingIndex = state.templates.findIndex((template) => template.id === id);
+  const existingIndex = globalTemplates.findIndex((template) => template.id === id);
   const updated = { id, name, category, detail, text };
-  if (existingIndex >= 0) state.templates[existingIndex] = { ...state.templates[existingIndex], ...updated };
-  else state.templates.unshift(updated);
+  if (existingIndex >= 0) globalTemplates[existingIndex] = { ...globalTemplates[existingIndex], ...updated };
+  else globalTemplates.unshift(updated);
   activeTemplateCategory = 'all';
   $('#templateSearchInput').value = '';
   $('#templateEditorDialog').close();
@@ -1617,6 +2749,7 @@ function addNode(type, extra = {}) {
     id: makeId(type), type,
     x: position.x + (count % 3) * 24,
     y: position.y + (count % 3) * 24,
+    createdAt: new Date().toISOString(),
     title: type === 'reference' ? '新参考图' : type === 'prompt' ? '新描述' : type === 'compose' ? '合成画面' : '生成结果',
     ...extra,
   };
@@ -1625,6 +2758,7 @@ function addNode(type, extra = {}) {
   if (type === 'output') {
     node.status = node.status || '待审核';
     node.dimensions = node.dimensions || `${state.aspectRatio} · 新版本`;
+    node.outputMode = node.outputMode || state.outputMode || '场景插画';
   }
   state.nodes.push(node);
   state.selectedId = node.id;
@@ -1767,13 +2901,7 @@ async function onReferenceUpload(file, preferredTitle = '', { connectToPrompt = 
 }
 
 function saveModelDialog() {
-  $('#endpointInput').value = sharedModelConfig.endpoint || '';
-  $('#modelInput').value = sharedModelConfig.model || '';
-  $('#appIdInput').value = sharedModelConfig.appId || '';
-  $('#appKeyInput').value = sharedModelConfig.appKey || '';
-  $('#modelTestResult').hidden = true;
-  $('#modelTestResult').textContent = '';
-  $('#modelDialog').showModal();
+  openGlobalSettings('image-model');
 }
 
 function readModelConfigForm() {
@@ -1856,10 +2984,12 @@ async function loadModelCatalog() {
   }
 }
 
-async function runGeneration(promptNodeId = null, triggerButton = null) {
-  const projectId = activeProjectId;
+async function runGeneration(promptNodeId = null, triggerButton = null, requestedProjectId = activeProjectId) {
+  const projectId = requestedProjectId;
+  if (deletedProjectIds.has(projectId)) return;
   const projectRecord = projectRecords.find((project) => project.id === projectId);
-  const projectState = projectRecord?.state || state;
+  if (!projectRecord) return;
+  const projectState = projectRecord.state;
   const promptNode = resolvePromptNode(projectState, promptNodeId);
   if (!promptNode) { showToast('先添加一个描述节点，再开始生成。'); return; }
   const promptSnapshot = {
@@ -1884,13 +3014,14 @@ async function runGeneration(promptNodeId = null, triggerButton = null) {
       role: String(node.role || (node.type === 'output' ? '已确认的项目素材' : '参考图')),
       image: String(node.src),
     }));
+  const styleReferences = projectStyleReferences(projectState).filter((reference) => reference.src);
   const references = [
-    ...(projectState.styleReference?.src ? [{
+    ...styleReferences.map((reference, index) => ({
       kind: 'style-reference',
-      title: String(projectState.styleReference.title || '项目风格参考图'),
-      role: '项目生图风格参考图。必须参考此图的画风、配色、质感、光照与细节表现；只借鉴风格，不复制图中主体、构图、场景或具体内容。',
-      image: String(projectState.styleReference.src),
-    }] : []),
+      title: String(reference.title || `项目风格参考图 ${index + 1}`),
+      role: `项目生图风格参考图 ${index + 1}。必须参考此图的画风、配色、质感、光照与细节表现；只借鉴风格，不复制图中主体、构图、场景或具体内容。`,
+      image: String(reference.src),
+    })),
     ...connectedReferences,
   ];
   const context = {
@@ -1952,7 +3083,7 @@ async function runGeneration(promptNodeId = null, triggerButton = null) {
     `场景类型：${context.outputMode}。${outputRequirements[context.outputMode] || ''}`,
     (context.promptNode.type === 'compose' || context.promptNode.composeMode) && `多图合成：将所有连接的参考素材组合到同一张画面中，并按各参考图用途分别保留主体、场景、色彩或风格特征。`,
     context.references.some((reference) => reference.kind === 'style-reference')
-      ? '【项目生图风格参考图】请明确参考第一张项目风格参考图的画风、色彩关系、光照、材质和细节表现，并与项目统一风格提示词共同应用；只借鉴风格，不复制图中的主体、构图、场景或具体内容。'
+      ? '【项目生图风格参考图】请分别参考所有已提供的项目风格参考图，并与项目统一风格提示词共同应用；只借鉴画风、色彩关系、光照、材质和细节表现，不复制任何参考图中的主体、构图、场景或具体内容。'
       : '',
     referenceNotes,
   ].filter(Boolean).join('\n\n');
@@ -1971,6 +3102,7 @@ async function runGeneration(promptNodeId = null, triggerButton = null) {
           outputMode: context.outputMode,
         }, context.modelConfig);
         const imageSrc = result?.imageUrl;
+        if (deletedProjectIds.has(projectId) || !projectRecords.some((project) => project.id === projectId)) return null;
         if (!imageSrc) throw new Error('模型接口没有返回可识别的图片，未创建生成结果。');
 
         const ownerState = context.projectState;
@@ -1979,6 +3111,8 @@ async function runGeneration(promptNodeId = null, triggerButton = null) {
           || ownerState.edges.some(([from, to]) => from === context.promptNode.id && to === node.id)
         ));
         const outputIndex = siblingOutputs.length;
+        const generationId = makeId('history');
+        const createdAt = new Date().toISOString();
         const outputNode = {
           id: makeId('output'),
           type: 'output',
@@ -1989,6 +3123,9 @@ async function runGeneration(promptNodeId = null, triggerButton = null) {
           src: imageSrc,
           status: '待审核',
           dimensions: `${context.aspectRatio} · 新版本`,
+          outputMode: context.outputMode,
+          createdAt,
+          generationId,
           sourcePromptId: context.promptNode.id,
         };
         ownerState.nodes.push(outputNode);
@@ -1996,11 +3133,13 @@ async function runGeneration(promptNodeId = null, triggerButton = null) {
           ownerState.edges.push([context.promptNode.id, outputNode.id]);
         }
         ownerState.generations.unshift({
-          id: makeId('history'),
+          id: generationId,
           title: outputNode.title,
           status: outputNode.status,
           time: '刚刚',
+          createdAt,
           src: imageSrc,
+          outputMode: context.outputMode,
           sourcePromptId: context.promptNode.id,
           outputNodeId: outputNode.id,
         });
@@ -2017,6 +3156,7 @@ async function runGeneration(promptNodeId = null, triggerButton = null) {
       }
     }));
 
+    if (deletedProjectIds.has(projectId)) return;
     const failedResults = results.filter((result) => result.status === 'rejected');
     if (generatedCount) {
       persist();
@@ -2035,6 +3175,7 @@ async function runGeneration(promptNodeId = null, triggerButton = null) {
       showToast(`「${context.projectName}」的 ${batchSize} 张图片均生成失败：${detail}`);
     }
   } catch (error) {
+    if (deletedProjectIds.has(projectId)) return;
     const detail = error.message || '请检查模型接口。';
     showToast(generatedCount
       ? `${generatedCount} 张图片已加入「${context.projectName}」，批量任务中断：${detail}`
@@ -2075,9 +3216,8 @@ async function imageBlobFromSource(src) {
   }
 }
 
-async function copyImage(nodeId, projectId = activeProjectId) {
-  const sourceProject = projectRecords.find((project) => project.id === projectId);
-  const node = sourceProject?.state.nodes.find((item) => item.id === nodeId)
+async function copyImage(nodeId, projectId = activeProjectId, kind = 'node') {
+  const node = collectLibraryAssets().find((item) => item.projectId === projectId && item.id === nodeId && item.kind === kind)
     || projectRecords.flatMap((project) => project.state.nodes).find((item) => item.id === nodeId);
   if (!node?.src) return showToast('没有可复制的图片。');
   try {
@@ -2154,6 +3294,8 @@ async function handleRemoveBackground(nodeId, triggerButton = null) {
       outputMode: '透明背景 PNG',
     }, sharedModelConfig);
     if (!result.imageUrl) throw new Error('模型没有返回抠图结果。');
+    const generationId = makeId('history');
+    const createdAt = new Date().toISOString();
     const cutoutNode = {
       id: makeId('output'),
       type: 'output',
@@ -2164,12 +3306,15 @@ async function handleRemoveBackground(nodeId, triggerButton = null) {
       src: result.imageUrl,
       status: '待审核',
       dimensions: `${state.aspectRatio} · 透明 PNG`,
+      outputMode: '透明背景 PNG',
+      createdAt,
+      generationId,
     };
     state.nodes.push(cutoutNode);
     state.edges.push([node.id, cutoutNode.id]);
     state.selectedId = cutoutNode.id;
     state.selectedIds = [cutoutNode.id];
-    state.generations.unshift({ id: makeId('history'), title: cutoutNode.title, status: cutoutNode.status, time: '刚刚', src: cutoutNode.src });
+    state.generations.unshift({ id: generationId, title: cutoutNode.title, status: cutoutNode.status, time: '刚刚', createdAt, outputMode: cutoutNode.outputMode, src: cutoutNode.src, outputNodeId: cutoutNode.id });
     renderAll();
     await flushPersistence();
     showToast('透明 PNG 已生成并保存在本机，等待审核。');
@@ -2427,7 +3572,7 @@ function finishEdgeEndpointDrag(event) {
 }
 
 function applyTemplate(templateId) {
-  const template = state.templates.find((item) => item.id === templateId);
+  const template = globalTemplates.find((item) => item.id === templateId);
   if (!template) return;
   let promptNode = getSelectedNode();
   if (!promptNode || !['prompt', 'compose'].includes(promptNode.type)) {
@@ -2504,16 +3649,29 @@ function fitCanvas() {
 }
 
 document.addEventListener('click', (event) => {
+  if (event.target === $('#globalSettingsDialog')) { $('#globalSettingsDialog').close(); return; }
+  if (event.target.closest('[data-close-global-settings]')) { $('#globalSettingsDialog').close(); return; }
   if (event.target.closest('#sidebarCollapseButton')) {
     setSidebarCollapsed(!sidebar.classList.contains('is-collapsed'), true);
     return;
   }
   if (event.target.closest('#promptAgentToggleButton')) { togglePromptAgentWidget(); return; }
-  if (event.target.closest('#openPromptAgentModelSettings')) { openPromptAgentModelDialog(); return; }
-  if (event.target.closest('[data-open-prompt-agent-model]')) { openPromptAgentModelDialog(); return; }
   if (event.target.closest('[data-close-prompt-agent]')) { closePromptAgentWidget(); return; }
   if (event.target.closest('#clearPromptAgentConfig')) { clearPromptAgentConfig(); return; }
+  if (event.target.closest('#testPromptAgentConfig')) { void checkPromptAgentModelConfig(); return; }
   if (event.target.closest('#addPromptDraftsButton')) { addPromptAgentDraftsToCanvas(); return; }
+  if (event.target.closest('#saveAgentSystemPrompt')) { saveAgentSystemPrompt(); return; }
+  if (event.target.closest('#resetAgentSystemPrompt')) { resetAgentSystemPrompt(); return; }
+  const removeAgentAttachment = event.target.closest('[data-remove-agent-attachment]');
+  if (removeAgentAttachment) {
+    const index = Number(removeAgentAttachment.dataset.removeAgentAttachment);
+    const [removed] = promptAgentAttachments.splice(index, 1);
+    revokePromptAgentAttachmentPreviews(removed ? [removed] : []);
+    promptAgentComposerEditVersion += 1;
+    renderPromptAgentAttachments();
+    savePromptAgentComposer();
+    return;
+  }
   const removeAgentItem = event.target.closest('[data-remove-agent-item]');
   if (removeAgentItem) { removePromptAgentProposal(removeAgentItem.dataset.removeAgentItem); return; }
 
@@ -2525,7 +3683,7 @@ document.addEventListener('click', (event) => {
   }
   const removeStyleReferenceButton = event.target.closest('[data-style-reference-remove]');
   if (removeStyleReferenceButton) {
-    removeStyleReference(removeStyleReferenceButton.dataset.styleReferenceRemove);
+    removeStyleReference(removeStyleReferenceButton.dataset.styleReferenceRemove, removeStyleReferenceButton.dataset.styleReferenceId);
     return;
   }
 
@@ -2594,20 +3752,18 @@ document.addEventListener('click', (event) => {
   const templateButton = event.target.closest('[data-apply-template]');
   if (templateButton) { applyTemplate(templateButton.dataset.applyTemplate); return; }
   if (event.target.closest('[data-open-templates]')) { openTemplatePanel(); return; }
-  if (event.target.closest('[data-edit-style]')) {
-    selectNode(state.nodes.find((item) => item.type === 'prompt')?.id);
-    requestAnimationFrame(() => $('#styleInput')?.focus());
-    return;
-  }
   if (event.target.closest('#projectStyleButton')) { openProjectSettings(); return; }
   if (event.target.closest('[data-generate]')) { runGeneration(); return; }
 
   const insertAsset = event.target.closest('[data-insert-asset]');
   if (insertAsset) {
-    const sourceProject = projectRecords.find((project) => project.id === insertAsset.dataset.projectId);
-    const asset = sourceProject?.state.nodes.find((item) => item.id === insertAsset.dataset.insertAsset);
+    const asset = collectLibraryAssets().find((item) =>
+      item.projectId === insertAsset.dataset.projectId
+      && item.id === insertAsset.dataset.insertAsset
+      && item.kind === (insertAsset.dataset.assetKind || 'node'),
+    );
     if (asset) {
-      const copy = addNode('reference', { title: `${asset.title} 副本`, label: asset.label || asset.title, role: asset.role || '项目素材', src: asset.src });
+      const copy = addNode('reference', { title: `${asset.title || '素材'} 副本`, label: asset.label || asset.title || '项目素材', role: asset.role || (asset.source === 'generated' ? '生成素材' : '项目素材'), src: asset.src });
       const promptNode = state.nodes.find((item) => item.type === 'prompt');
       if (promptNode) state.edges.push([copy.id, promptNode.id]);
       renderAll();
@@ -2617,8 +3773,14 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  const deleteAssetButton = event.target.closest('[data-delete-asset]');
+  if (deleteAssetButton) {
+    void deleteLibraryAsset(deleteAssetButton.dataset.projectId, deleteAssetButton.dataset.assetKind, deleteAssetButton.dataset.deleteAsset);
+    return;
+  }
+
   const copyButton = event.target.closest('[data-copy-image]');
-  if (copyButton) { copyImage(copyButton.dataset.copyImage, copyButton.dataset.projectId); return; }
+  if (copyButton) { copyImage(copyButton.dataset.copyImage, copyButton.dataset.projectId, copyButton.dataset.assetKind || 'node'); return; }
   const downloadButton = event.target.closest('[data-download-image]');
   if (downloadButton) { downloadImage(downloadButton.dataset.downloadImage); return; }
   const cutButton = event.target.closest('[data-remove-bg]');
@@ -2636,9 +3798,13 @@ document.addEventListener('click', (event) => {
     const output = state.nodes.find((item) => item.id === reviewButton.dataset.nodeId);
     if (output) {
       output.status = reviewButton.dataset.review === 'approved' ? '已通过' : '待修改';
-      const matchingHistory = state.generations.find((item) => item.title === output.title);
+      const matchingHistory = state.generations.find((item) => item.outputNodeId === output.id || item.id === output.generationId || item.title === output.title);
       if (matchingHistory) matchingHistory.status = output.status;
-      else state.generations.unshift({ id: makeId('history'), title: output.title, status: output.status, time: '刚刚', src: output.src });
+      else {
+        const generationId = output.generationId || makeId('history');
+        output.generationId = generationId;
+        state.generations.unshift({ id: generationId, title: output.title, status: output.status, time: '刚刚', createdAt: output.createdAt || new Date().toISOString(), outputMode: output.outputMode || state.outputMode, src: output.src, outputNodeId: output.id });
+      }
       renderAll();
       showToast(output.status === '已通过' ? '已加入项目素材库。' : '已标记为需要修改。');
     }
@@ -2651,16 +3817,24 @@ document.addEventListener('click', (event) => {
   if (restoreHistory) {
     const history = state.generations.find((item) => item.id === restoreHistory.dataset.restoreHistory);
     if (history) {
-      const node = addNode('output', { title: history.title, status: history.status, src: history.src, dimensions: `${state.aspectRatio} · 历史版本` });
-      renderAll();
+      const node = state.nodes.find((item) => item.type === 'output' && (
+        item.id === history.outputNodeId
+        || item.generationId === history.id
+        || (history.src && item.src === history.src)
+        || (history.assetKey && item.assetKey === history.assetKey)
+      ));
+      if (!node) {
+        showToast('未找到这条记录对应的画布图片。', 'error');
+        return;
+      }
       isHistoryTab = false;
       document.querySelectorAll('.inspector-tab').forEach((tab) => tab.classList.toggle('is-active', tab.dataset.inspectorTab === 'properties'));
-      renderInspector();
+      selectNode(node.id);
+      centerCanvas();
     }
     return;
   }
 
-  if (event.target.closest('#openModelSettings')) { saveModelDialog(); return; }
   if (event.target.closest('#testModelConfig')) { checkModelConfig(); return; }
   if (event.target.closest('#loadModelCatalog')) { loadModelCatalog(); return; }
   if (event.target.closest('#fitCanvasButton')) { fitCanvas(); return; }
@@ -2750,11 +3924,6 @@ document.addEventListener('input', (event) => {
     }
     persist();
   }
-  if (event.target.id === 'styleInput') {
-    state.style = event.target.value;
-    renderNodes();
-    persist();
-  }
   if (event.target.id === 'referenceTitle') {
     const selected = getSelectedNode();
     if (selected) { selected.title = event.target.value; renderNodes(); persist(); }
@@ -2763,6 +3932,8 @@ document.addEventListener('input', (event) => {
 });
 
 document.addEventListener('paste', (event) => {
+  const pasteTarget = event.target instanceof Element ? event.target : event.target?.parentElement;
+  if (pasteTarget?.closest('#promptAgentComposer')) return;
   const items = Array.from(event.clipboardData?.items || []);
   const imageFiles = items
     .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
@@ -2772,7 +3943,7 @@ document.addEventListener('paste', (event) => {
   event.preventDefault();
   const styleReferenceZone = event.target.closest('[data-style-reference-zone]');
   if (styleReferenceZone) {
-    setStyleReferenceFile(imageFiles[0], styleReferenceZone.dataset.styleReferenceZone);
+    setStyleReferenceFiles(imageFiles, styleReferenceZone.dataset.styleReferenceZone);
     return;
   }
   if (activeView !== 'canvas') setView('canvas');
@@ -2797,8 +3968,8 @@ document.addEventListener('drop', (event) => {
   event.preventDefault();
   event.stopPropagation();
   zone.classList.remove('is-drop-target');
-  const file = Array.from(event.dataTransfer?.files || []).find((item) => item.type.startsWith('image/'));
-  if (file) setStyleReferenceFile(file, zone.dataset.styleReferenceZone);
+  const files = Array.from(event.dataTransfer?.files || []).filter((item) => item.type.startsWith('image/'));
+  if (files.length) setStyleReferenceFiles(files, zone.dataset.styleReferenceZone);
 });
 
 const canvasViewport = $('#canvasViewport');
@@ -2933,10 +4104,10 @@ document.addEventListener('change', async (event) => {
     return;
   }
   if (event.target.matches('[data-style-reference-input]')) {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files || []);
     const scope = event.target.dataset.styleReferenceInput;
     event.target.value = '';
-    if (file) setStyleReferenceFile(file, scope);
+    if (files.length) setStyleReferenceFiles(files, scope);
   }
   if (event.target.matches('[data-generation-count]')) {
     const selectedCount = normalizeGenerationCount(event.target.value);
@@ -3162,6 +4333,7 @@ window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if ($('#projectSettingsDialog').open) return;
     if (templatesOpen) { setView('canvas'); return; }
+    if (activeView === 'templates') { setView('canvas'); return; }
   }
   const target = event.target;
   const editing = target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
@@ -3185,19 +4357,12 @@ document.querySelectorAll('.inspector-tab').forEach((tab) => tab.addEventListene
   renderInspector();
 }));
 
-document.querySelectorAll('.filter-chip').forEach((button) => button.addEventListener('click', () => {
-  activeFilter = button.textContent.trim().startsWith('参考图') ? '参考图' : button.textContent.trim().startsWith('生成') ? '生成结果' : '全部素材';
-  document.querySelectorAll('.filter-chip').forEach((item) => item.classList.toggle('is-active', item === button));
-  renderLibrary();
-}));
-
 $('#modelConfigForm').addEventListener('submit', (event) => {
   if (event.submitter?.id !== 'saveModelConfig') return;
   event.preventDefault();
   sharedModelConfig = readModelConfigForm();
   persist();
   updateModelStatus();
-  $('#modelDialog').close();
   showToast(sharedModelConfig.endpoint ? '模型接口配置已保存。' : '模型接口配置已清除；生成前请先配置模型。');
 });
 
@@ -3210,6 +4375,52 @@ $('#promptAgentInput').addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   $('#promptAgentForm').requestSubmit($('#sendPromptAgentMessage'));
+});
+
+$('#promptAgentInput').addEventListener('input', () => {
+  promptAgentComposerEditVersion += 1;
+  const saved = promptAgentProjectData();
+  saved.composerText = $('#promptAgentInput').value;
+  window.clearTimeout(promptAgentComposerSaveTimer);
+  promptAgentComposerSaveTimer = window.setTimeout(() => persistPromptAgentStore(), 240);
+});
+
+$('#promptAgentAttachButton').addEventListener('click', () => $('#promptAgentFileInput').click());
+$('#promptAgentFileInput').addEventListener('change', (event) => {
+  void addPromptAgentFiles(event.target.files);
+  event.target.value = '';
+});
+
+const promptAgentComposer = $('#promptAgentComposer');
+promptAgentComposer.addEventListener('dragover', (event) => {
+  event.preventDefault();
+  promptAgentComposer.classList.add('is-drag-over');
+});
+promptAgentComposer.addEventListener('dragleave', (event) => {
+  if (!promptAgentComposer.contains(event.relatedTarget)) promptAgentComposer.classList.remove('is-drag-over');
+});
+promptAgentComposer.addEventListener('drop', (event) => {
+  event.preventDefault();
+  promptAgentComposer.classList.remove('is-drag-over');
+  const files = [...(event.dataTransfer?.files || [])];
+  if (files.length) void addPromptAgentFiles(files);
+  const droppedText = event.dataTransfer?.getData('text/plain') || '';
+  if (droppedText) {
+    const input = $('#promptAgentInput');
+    input.setRangeText(droppedText, input.selectionStart, input.selectionEnd, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  }
+});
+promptAgentComposer.addEventListener('paste', (event) => {
+  const images = [...(event.clipboardData?.items || [])]
+    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (!images.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void addPromptAgentFiles(images);
 });
 
 $('#promptAgentModelConfigForm').addEventListener('submit', (event) => {
@@ -3229,11 +4440,14 @@ $('#clearModelConfig').addEventListener('click', () => {
   showToast('模型接口配置已清除。');
 });
 
-$('.library-search input').addEventListener('input', renderLibrary);
+$('#libraryView .library-search input').addEventListener('input', renderLibrary);
 $('#libraryProjectFilter').addEventListener('change', (event) => {
   activeLibraryProject = event.target.value;
   renderLibrary();
 });
+$('#librarySourceFilter').addEventListener('change', renderLibrary);
+$('#libraryTypeFilter').addEventListener('change', renderLibrary);
+$('#libraryReviewFilter').addEventListener('change', renderLibrary);
 
 $('#templateSearchInput').addEventListener('input', renderTemplates);
 $('#templateCategoryFilter').addEventListener('change', (event) => {
@@ -3266,6 +4480,21 @@ document.querySelectorAll('[data-close-new-project]').forEach((button) => {
 });
 
 $('#newProjectDialog').addEventListener('close', resetNewProjectStyleReferenceDraft);
+
+$('#deleteCurrentProjectButton').addEventListener('click', openDeleteProjectConfirmation);
+$('#deleteProjectNameConfirmation').addEventListener('input', updateDeleteProjectConfirmation);
+$('#deleteProjectForm').addEventListener('submit', confirmDeleteProject);
+document.querySelectorAll('[data-close-delete-project]').forEach((button) => {
+  button.addEventListener('click', () => $('#deleteProjectDialog').close());
+});
+$('#deleteProjectDialog').addEventListener('close', () => {
+  pendingProjectDeletionId = '';
+  $('#deleteProjectNameConfirmation').value = '';
+  $('#deleteProjectNameConfirmation').setAttribute('aria-invalid', 'false');
+  $('#confirmDeleteProjectButton').disabled = true;
+  $('#deleteProjectValidation').textContent = '名称需完全一致。';
+  $('#deleteProjectValidation').classList.remove('is-valid');
+});
 
 $('#projectSettingsForm').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -3303,6 +4532,247 @@ if (fitCanvasButton) {
 }
 
 window.addEventListener('resize', applyCamera);
+
+const initialAgentComposer = promptAgentProjectData(activeProjectId);
+$('#promptAgentInput').value = initialAgentComposer.composerText || '';
+promptAgentAttachments = initialAgentComposer.composerAttachments.map((attachment) => ({ ...attachment, unavailable: attachment.kind === 'image' }));
+renderPromptAgentAttachments();
+
+let enhancedSelectSequence = 0;
+let openEnhancedSelect = null;
+const enhancedSelectSelector = 'select.select-input, select[data-generation-count]';
+
+function enhancedSelectTrigger(select) {
+  return select.parentElement?.matches('.select-input-control')
+    ? select.parentElement.querySelector(':scope > .select-control-trigger')
+    : null;
+}
+
+function syncEnhancedSelectLabel(select) {
+  const trigger = enhancedSelectTrigger(select);
+  if (!trigger) return;
+  const value = trigger.querySelector('.select-control-value');
+  const selectedOption = select.selectedOptions[0] || select.options[0];
+  if (value) value.textContent = selectedOption?.textContent?.trim() || '请选择';
+  trigger.disabled = select.disabled || !Array.from(select.options).some((option) => !option.disabled);
+  trigger.setAttribute('aria-expanded', String(Boolean(openEnhancedSelect?.select === select)));
+  trigger.classList.toggle('is-disabled', trigger.disabled);
+}
+
+function syncEnhancedSelectLabels() {
+  document.querySelectorAll(enhancedSelectSelector).forEach(syncEnhancedSelectLabel);
+}
+
+function enhanceSelect(select) {
+  if (!(select instanceof HTMLSelectElement) || select.dataset.enhancedSelect === 'true') return;
+  const labels = Array.from(select.labels || []);
+  const labelText = labels.map((label) => {
+    const copy = label.cloneNode(true);
+    copy.querySelectorAll('select, input, button, textarea').forEach((control) => control.remove());
+    return copy.textContent?.trim();
+  }).filter(Boolean).join(' ');
+  const ariaLabel = select.getAttribute('aria-label');
+  const labelledBy = select.getAttribute('aria-labelledby');
+  const accessibleName = ariaLabel || labelText || '选择选项';
+  const compact = select.matches('[data-generation-count]');
+  const wrapper = document.createElement('div');
+  wrapper.className = `select-input-control${compact ? ' is-compact-select' : ''}`;
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = `select-control-trigger${select.classList.contains('select-input') ? ' select-input' : ''}`;
+  if (labelledBy) trigger.setAttribute('aria-labelledby', labelledBy);
+  else trigger.setAttribute('aria-label', accessibleName);
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.id = select.id ? `${select.id}Control` : `selectControl${++enhancedSelectSequence}`;
+  while (document.getElementById(trigger.id)) trigger.id = `selectControl${++enhancedSelectSequence}`;
+  trigger.setAttribute('aria-controls', `${trigger.id}Options`);
+  trigger.innerHTML = '<span class="select-control-value"></span><svg class="select-control-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
+
+  for (const label of labels) {
+    if (select.id && label.htmlFor === select.id) label.htmlFor = trigger.id;
+  }
+
+  select.dataset.enhancedSelect = 'true';
+  select.classList.add('select-native-hidden');
+  select.tabIndex = -1;
+  select.setAttribute('aria-hidden', 'true');
+  select.parentNode.insertBefore(wrapper, select);
+  wrapper.append(trigger, select);
+  syncEnhancedSelectLabel(select);
+
+  trigger.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (trigger.disabled) return;
+    if (openEnhancedSelect?.trigger === trigger) closeEnhancedSelectMenu(false);
+    else openEnhancedSelectMenu(select, trigger);
+  });
+  trigger.addEventListener('keydown', (event) => {
+    if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      openEnhancedSelectMenu(select, trigger);
+    } else if (event.key === 'Escape' && openEnhancedSelect?.select === select) {
+      event.preventDefault();
+      closeEnhancedSelectMenu(true);
+    }
+  });
+  select.addEventListener('change', () => requestAnimationFrame(syncEnhancedSelectLabels));
+}
+
+function buildEnhancedSelectMenu(select, trigger) {
+  const menu = document.createElement('div');
+  menu.className = 'select-option-menu';
+  menu.id = trigger.getAttribute('aria-controls');
+  menu.setAttribute('role', 'listbox');
+  if (trigger.getAttribute('aria-labelledby')) menu.setAttribute('aria-labelledby', trigger.getAttribute('aria-labelledby'));
+  else menu.setAttribute('aria-label', trigger.getAttribute('aria-label') || '选项');
+  menu.setAttribute('popover', 'manual');
+
+  Array.from(select.options).forEach((option, index) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'select-option-item';
+    item.id = `${menu.id}-${index}`;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(index === select.selectedIndex));
+    item.tabIndex = -1;
+    item.disabled = option.disabled;
+    item.dataset.optionIndex = String(index);
+    const text = document.createElement('span');
+    text.textContent = option.textContent?.trim() || option.value;
+    const check = document.createElement('span');
+    check.className = 'select-option-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.textContent = '✓';
+    item.append(text, check);
+    item.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (item.disabled) return;
+      const selectedIndex = Number(item.dataset.optionIndex);
+      const chosen = select.options[selectedIndex];
+      if (!chosen) return;
+      select.selectedIndex = selectedIndex;
+      closeEnhancedSelectMenu(false);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      requestAnimationFrame(() => {
+        syncEnhancedSelectLabels();
+        if (trigger.isConnected) trigger.focus({ preventScroll: true });
+      });
+    });
+    menu.append(item);
+  });
+
+  menu.addEventListener('keydown', (event) => {
+    const items = Array.from(menu.querySelectorAll('.select-option-item:not(:disabled)'));
+    const current = items.indexOf(document.activeElement);
+    let next = current;
+    if (event.key === 'ArrowDown') next = Math.min(items.length - 1, Math.max(0, current + 1));
+    else if (event.key === 'ArrowUp') next = Math.max(0, current < 0 ? items.length - 1 : current - 1);
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeEnhancedSelectMenu(true);
+      return;
+    } else if (event.key === 'Tab') {
+      closeEnhancedSelectMenu(false);
+      return;
+    } else return;
+    event.preventDefault();
+    items[next]?.focus({ preventScroll: true });
+    items[next]?.scrollIntoView({ block: 'nearest' });
+  });
+  return menu;
+}
+
+function positionEnhancedSelectMenu() {
+  if (!openEnhancedSelect?.trigger?.isConnected || !openEnhancedSelect.menu?.isConnected) {
+    closeEnhancedSelectMenu(false);
+    return;
+  }
+  const { trigger, menu, compact } = openEnhancedSelect;
+  const anchor = trigger.getBoundingClientRect();
+  const minimumWidth = compact ? 112 : 144;
+  const width = Math.min(window.innerWidth - 16, Math.max(anchor.width, minimumWidth));
+  menu.style.width = `${width}px`;
+  menu.style.maxHeight = `${Math.max(100, window.innerHeight - 16)}px`;
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  menu.style.visibility = 'hidden';
+  const bounds = menu.getBoundingClientRect();
+  const leftWish = compact ? anchor.right - width : anchor.left;
+  const left = Math.max(8, Math.min(window.innerWidth - width - 8, leftWish));
+  const below = window.innerHeight - anchor.bottom - 8;
+  const above = anchor.top - 8;
+  const top = below >= bounds.height || below >= above
+    ? Math.min(window.innerHeight - bounds.height - 8, anchor.bottom + 5)
+    : Math.max(8, anchor.top - bounds.height - 5);
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.visibility = 'visible';
+}
+
+function openEnhancedSelectMenu(select, trigger) {
+  closeEnhancedSelectMenu(false);
+  syncEnhancedSelectLabel(select);
+  const menu = buildEnhancedSelectMenu(select, trigger);
+  const host = typeof menu.showPopover === 'function' ? document.body : (select.closest('dialog[open]') || document.body);
+  host.append(menu);
+  openEnhancedSelect = { select, trigger, menu, compact: select.matches('[data-generation-count]') };
+  trigger.setAttribute('aria-expanded', 'true');
+  try {
+    if (typeof menu.showPopover === 'function') menu.showPopover();
+  } catch {
+    menu.removeAttribute('popover');
+    (select.closest('dialog[open]') || document.body).append(menu);
+  }
+  positionEnhancedSelectMenu();
+  const selected = menu.querySelector(`[data-option-index="${select.selectedIndex}"]:not(:disabled)`)
+    || menu.querySelector('.select-option-item:not(:disabled)');
+  selected?.focus({ preventScroll: true });
+}
+
+function closeEnhancedSelectMenu(returnFocus = false) {
+  if (!openEnhancedSelect) return;
+  const { menu, trigger } = openEnhancedSelect;
+  openEnhancedSelect = null;
+  trigger.setAttribute('aria-expanded', 'false');
+  try { if (menu.matches(':popover-open')) menu.hidePopover(); } catch {}
+  menu.remove();
+  if (returnFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
+}
+
+document.querySelectorAll(enhancedSelectSelector).forEach(enhanceSelect);
+const enhancedSelectObserver = new MutationObserver((records) => {
+  const changedSelects = new Set();
+  for (const record of records) {
+    const target = record.target instanceof Element ? record.target : null;
+    const targetSelect = target?.matches(enhancedSelectSelector) ? target : target?.closest('select');
+    if (targetSelect?.matches(enhancedSelectSelector)) changedSelects.add(targetSelect);
+    record.addedNodes.forEach((node) => {
+      if (!(node instanceof Element)) return;
+      if (node.matches(enhancedSelectSelector)) enhanceSelect(node);
+      node.querySelectorAll(enhancedSelectSelector).forEach(enhanceSelect);
+    });
+  }
+  changedSelects.forEach((select) => {
+    if (openEnhancedSelect?.select === select) closeEnhancedSelectMenu(false);
+    syncEnhancedSelectLabel(select);
+  });
+});
+enhancedSelectObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-label'] });
+document.addEventListener('pointerdown', (event) => {
+  if (!openEnhancedSelect) return;
+  if (openEnhancedSelect.menu.contains(event.target) || openEnhancedSelect.trigger.contains(event.target)) return;
+  closeEnhancedSelectMenu(false);
+});
+document.addEventListener('change', () => queueMicrotask(syncEnhancedSelectLabels), true);
+document.addEventListener('reset', () => requestAnimationFrame(syncEnhancedSelectLabels), true);
+window.addEventListener('resize', positionEnhancedSelectMenu);
+document.addEventListener('scroll', positionEnhancedSelectMenu, true);
 
 void initializeWorkspace();
 
